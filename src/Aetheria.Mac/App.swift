@@ -1,0 +1,686 @@
+import AppKit
+import UniformTypeIdentifiers
+import Darwin
+
+func text(_ value: String, size: CGFloat = 13, color: NSColor = .labelColor) -> NSTextField {
+    let label = NSTextField(wrappingLabelWithString: value)
+    label.font = .systemFont(ofSize: size)
+    label.textColor = color
+    label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+    return label
+}
+
+func stack(_ views: [NSView] = [], horizontal: Bool = false) -> NSStackView {
+    let result = NSStackView(views: views)
+    result.orientation = horizontal ? .horizontal : .vertical
+    result.alignment = horizontal ? .centerY : .leading
+    result.spacing = 10
+    return result
+}
+
+final class FlippedDocument: NSView {
+    override var isFlipped: Bool { true }
+}
+
+final class BackgroundStack: NSStackView {
+    override func draw(_ dirtyRect: NSRect) {
+        NSColor(hex: "#18271E").setFill()
+        dirtyRect.fill()
+        super.draw(dirtyRect)
+    }
+}
+
+final class NotesStack: NSStackView {
+    override func addArrangedSubview(_ view: NSView) {
+        super.addArrangedSubview(view)
+        view.widthAnchor.constraint(lessThanOrEqualTo: widthAnchor).isActive = true
+    }
+}
+
+final class ActionButton: NSButton {
+    private let handler: () -> Void
+    init(_ title: String, _ handler: @escaping () -> Void) {
+        self.handler = handler
+        super.init(frame: .zero)
+        self.title = title
+        bezelStyle = .rounded
+        target = self
+        action = #selector(invoke)
+        contentTintColor = NSColor(hex: "#E5CC83")
+        bezelColor = NSColor(hex: "#344E3A")
+        attributedTitle = NSAttributedString(string: title, attributes: [.foregroundColor: NSColor(hex: "#E5CC83")])
+        setContentCompressionResistancePriority(.required, for: .horizontal)
+    }
+    required init?(coder: NSCoder) { fatalError("Not supported") }
+    @objc private func invoke() { handler() }
+}
+
+final class FieldWindow: NSWindow, NSWindowDelegate {
+    let body = NotesStack()
+    private var finished = false
+    init(title: String, owner: NSWindow, width: CGFloat = 700, height: CGFloat = 580) {
+        super.init(contentRect: NSRect(x: 0, y: 0, width: width, height: height),
+                   styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
+        self.title = title
+        isReleasedWhenClosed = false
+        delegate = self
+        minSize = NSSize(width: 460, height: 320)
+        body.orientation = .vertical
+        body.alignment = .leading
+        body.spacing = 12
+        let close = ActionButton("Close") { [weak self] in self?.finish() }
+        close.keyEquivalent = "\u{1b}"
+        let content = scrolling(body)
+        let root = stack([content, close])
+        root.edgeInsets = NSEdgeInsets(top: 18, left: 20, bottom: 18, right: 20)
+        contentView = root
+        content.widthAnchor.constraint(equalTo: root.widthAnchor, constant: -40).isActive = true
+        body.addArrangedSubview(text(title, size: 25, color: NSColor(hex: "#E5CC83")))
+        appearance = NSAppearance(named: .darkAqua)
+        setFrameOrigin(NSPoint(x: owner.frame.midX - width / 2, y: owner.frame.midY - height / 2))
+    }
+    @discardableResult
+    func present() -> NSApplication.ModalResponse {
+        makeKeyAndOrderFront(nil)
+        let response = NSApp.runModal(for: self)
+        orderOut(nil)
+        return response
+    }
+    func finish() {
+        guard !finished else { return }
+        finished = true
+        NSApp.stopModal()
+        orderOut(nil)
+    }
+    func windowShouldClose(_ sender: NSWindow) -> Bool { finish(); return false }
+}
+
+func scrolling(_ content: NSStackView) -> NSScrollView {
+    let scroll = NSScrollView()
+    scroll.hasVerticalScroller = true
+    scroll.scrollerStyle = .overlay
+    scroll.drawsBackground = false
+    content.translatesAutoresizingMaskIntoConstraints = false
+    let document = FlippedDocument()
+    document.translatesAutoresizingMaskIntoConstraints = false
+    document.addSubview(content)
+    scroll.documentView = document
+    NSLayoutConstraint.activate([
+        content.topAnchor.constraint(equalTo: document.topAnchor, constant: 8),
+        content.leadingAnchor.constraint(equalTo: document.leadingAnchor, constant: 4),
+        content.trailingAnchor.constraint(equalTo: document.trailingAnchor, constant: -12),
+        content.bottomAnchor.constraint(equalTo: document.bottomAnchor, constant: -8),
+        document.widthAnchor.constraint(equalTo: scroll.contentView.widthAnchor)
+    ])
+    return scroll
+}
+
+final class GameWindow: NSWindow {
+    var handleKey: ((NSEvent) -> Bool)?
+    override func keyDown(with event: NSEvent) {
+        if handleKey?(event) != true { super.keyDown(with: event) }
+    }
+}
+
+final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
+    private var window: GameWindow!
+    private var engine: Engine?
+    private let engineQueue = DispatchQueue(label: "Aetheria.Engine")
+    private var lockDescriptor: Int32 = -1
+    private var busy = false
+    private var blocked = false
+    private var state: GameState?
+    private var map: GameMap?
+    private var catalog: Catalog?
+    private var smoke = CommandLine.arguments.contains("--smoke-test")
+    private var smokeStep = 0
+    private var smokePanels: Set<String> = []
+    private var smokeDirectory: URL?
+    private var saveDirectory: URL!
+    private let mapView = MapView()
+    private let location = text("", size: 22, color: NSColor(hex: "#E5CC83"))
+    private let coordinates = text("")
+    private let hero = text("", size: 16)
+    private let statistics = text("")
+    private let objective = text("")
+    private let status = text("Loading journey...", size: 11, color: .secondaryLabelColor)
+    private let battle = text("", size: 15, color: NSColor(hex: "#DCA0B3"))
+    private let virtues = stack()
+    private let messages = stack()
+    private var logScroll: NSScrollView!
+    private var primary: ActionButton!
+    private var secondary: ActionButton!
+    private var retreat: ActionButton!
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        do {
+            if smoke {
+                let directory = FileManager.default.temporaryDirectory.appendingPathComponent("Aetheria-smoke-\(UUID().uuidString)")
+                smokeDirectory = directory
+                saveDirectory = directory
+            } else {
+                saveDirectory = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
+                    appropriateFor: nil, create: true).appendingPathComponent("Aetheria/saves")
+            }
+            try FileManager.default.createDirectory(at: saveDirectory, withIntermediateDirectories: true)
+            lockDescriptor = open(saveDirectory.appendingPathComponent(".journey.lock").path, O_CREAT | O_RDWR, S_IRUSR | S_IWUSR)
+            guard lockDescriptor >= 0 else {
+                throw EngineError.unavailable("Cannot open the journey lock: \(String(cString: strerror(errno))).")
+            }
+            guard flock(lockDescriptor, LOCK_EX | LOCK_NB) == 0 else {
+                throw EngineError.unavailable("The saved journey is in use, or its lock could not be acquired. Close any other copy of Aetheria and try again.")
+            }
+            engine = try Engine(saveDirectory: saveDirectory)
+            buildWindow()
+            buildMenu()
+            NSApp.activate(ignoringOtherApps: true)
+            window.makeKeyAndOrderFront(nil)
+            request(Request(operation: "load"))
+        } catch {
+            if smoke { failSmoke(error.localizedDescription) }
+            alert("Aetheria cannot start", error.localizedDescription)
+            NSApp.terminate(nil)
+        }
+    }
+
+    private func buildWindow() {
+        let area = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1280, height: 850)
+        window = GameWindow(contentRect: NSRect(x: 0, y: 0, width: min(1240, area.width - 40), height: min(830, area.height - 60)),
+            styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
+        window.title = "Aetheria: The Eightfold Path"
+        window.minSize = NSSize(width: min(940, area.width - 40), height: min(640, area.height - 60))
+        window.isReleasedWhenClosed = false
+        window.delegate = self
+        window.backgroundColor = NSColor(hex: "#18271E")
+        window.appearance = NSAppearance(named: .darkAqua)
+        window.center()
+        window.handleKey = { [weak self] in self?.key($0) ?? false }
+        mapView.onKey = window.handleKey
+        mapView.onTile = { [weak self] x, y in self?.selectTile(x, y) }
+        let sidebar = stack([text("THE WANDERER", size: 11, color: .secondaryLabelColor), hero, statistics,
+            ActionButton("Character") { [weak self] in self?.panel("character") },
+            text("THE EIGHTFOLD PATH", size: 11, color: .secondaryLabelColor), virtues])
+        sidebar.widthAnchor.constraint(equalToConstant: 190).isActive = true
+        let sidebarScroll = scrolling(sidebar)
+        sidebarScroll.widthAnchor.constraint(equalToConstant: 206).isActive = true
+        logScroll = scrolling(messages)
+        let log = stack([text("THE CHRONICLE", size: 11, color: .secondaryLabelColor), logScroll!])
+        log.widthAnchor.constraint(equalToConstant: 235).isActive = true
+        logScroll.widthAnchor.constraint(equalTo: log.widthAnchor).isActive = true
+        let center = stack([location, coordinates, mapView, battle])
+        mapView.translatesAutoresizingMaskIntoConstraints = false
+        mapView.widthAnchor.constraint(equalTo: center.widthAnchor).isActive = true
+        mapView.heightAnchor.constraint(greaterThanOrEqualToConstant: 240).isActive = true
+        let columns = stack([sidebarScroll, center, log], horizontal: true)
+        columns.alignment = .top
+        columns.distribution = .fill
+        for column in [sidebarScroll, center, log] {
+            column.heightAnchor.constraint(equalTo: columns.heightAnchor).isActive = true
+        }
+        logScroll.bottomAnchor.constraint(equalTo: log.bottomAnchor).isActive = true
+        primary = ActionButton("Interact [E]") { [weak self] in
+            guard let self = self else { return }
+            self.act(GameAction(command: self.state?.battle == nil ? "interact" : "attack"))
+        }
+        secondary = ActionButton("Camp [R]") { [weak self] in
+            guard let self = self else { return }
+            self.act(GameAction(command: self.state?.battle == nil ? "camp" : "guard"))
+        }
+        retreat = ActionButton("Retreat [F]") { [weak self] in self?.act(GameAction(command: "flee")) }
+        let actions = stack([primary!, secondary!, retreat!,
+            ActionButton("Spells [C]") { [weak self] in self?.panel("spells") },
+            ActionButton("Draught [1]") { [weak self] in self?.act(GameAction(command: "potion", target: "health")) },
+            ActionButton("Aether [2]") { [weak self] in self?.act(GameAction(command: "potion", target: "ether")) }], horizontal: true)
+        let directions = stack([
+            ActionButton("North") { [weak self] in self?.act(GameAction(command: "move", dy: -1)) },
+            ActionButton("West") { [weak self] in self?.act(GameAction(command: "move", dx: -1)) },
+            ActionButton("South") { [weak self] in self?.act(GameAction(command: "move", dy: 1)) },
+            ActionButton("East") { [weak self] in self?.act(GameAction(command: "move", dx: 1)) },
+            ActionButton("Atlas [M]") { [weak self] in self?.panel("atlas") },
+            ActionButton("Journal [J]") { [weak self] in self?.panel("journal") },
+            ActionButton("Virtues [V]") { [weak self] in self?.panel("path") }], horizontal: true)
+        let root = BackgroundStack(views: [
+            text("AETHERIA  /  THE EIGHTFOLD PATH", size: 12, color: NSColor(hex: "#B8C5A1")),
+            columns, actions, directions, objective, status
+        ])
+        root.orientation = .vertical
+        root.alignment = .leading
+        root.spacing = 10
+        root.edgeInsets = NSEdgeInsets(top: 16, left: 20, bottom: 14, right: 20)
+        window.contentView = root
+        for view in [columns, objective] {
+            view.widthAnchor.constraint(equalTo: root.widthAnchor, constant: -40).isActive = true
+        }
+        center.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        mapView.setContentHuggingPriority(.defaultLow, for: .vertical)
+        columns.setContentHuggingPriority(.defaultLow, for: .vertical)
+    }
+
+    private func buildMenu() {
+        let main = NSMenu()
+        func submenu(_ title: String) -> NSMenu {
+            let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+            let menu = NSMenu(title: title)
+            item.submenu = menu; main.addItem(item)
+            return menu
+        }
+        func item(_ menu: NSMenu, _ title: String, _ action: Selector, _ key: String = "", shift: Bool = false) {
+            let item = NSMenuItem(title: title, action: action, keyEquivalent: key)
+            item.target = self
+            if shift { item.keyEquivalentModifierMask = [.command, .shift] }
+            menu.addItem(item)
+        }
+        let app = submenu("Aetheria")
+        item(app, "About Aetheria", #selector(about))
+        app.addItem(.separator())
+        let hide = NSMenuItem(title: "Hide Aetheria", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        app.addItem(hide)
+        app.addItem(.separator())
+        item(app, "Quit Aetheria", #selector(quit), "q")
+        let journey = submenu("Journey")
+        item(journey, "New Journey...", #selector(newJourney), "n")
+        item(journey, "Import Saved Journey...", #selector(importJourney), "o")
+        item(journey, "Export Saved Journey...", #selector(exportJourney), "s", shift: true)
+        item(journey, "Reload Saved Journey", #selector(reload), "r")
+        item(journey, "Show Save Folder", #selector(showSaves))
+        let edit = submenu("Edit")
+        for (title, selector, key) in [("Cut", #selector(NSText.cut(_:)), "x"),
+                                     ("Copy", #selector(NSText.copy(_:)), "c"),
+                                     ("Paste", #selector(NSText.paste(_:)), "v"),
+                                     ("Select All", #selector(NSText.selectAll(_:)), "a")] {
+            edit.addItem(NSMenuItem(title: title, action: selector, keyEquivalent: key))
+        }
+        let view = submenu("Field Notes")
+        for name in ["Spells", "Atlas", "Journal", "Bestiary", "Path", "Character", "Help"] {
+            let entry = NSMenuItem(title: name, action: #selector(openField(_:)), keyEquivalent: "")
+            entry.representedObject = name.lowercased(); entry.target = self; view.addItem(entry)
+        }
+        let windows = submenu("Window")
+        windows.addItem(NSMenuItem(title: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m"))
+        windows.addItem(NSMenuItem(title: "Zoom", action: #selector(NSWindow.performZoom(_:)), keyEquivalent: ""))
+        NSApp.windowsMenu = windows
+        NSApp.mainMenu = main
+    }
+
+    private func request(_ command: Request) {
+        guard !busy, let engine = engine else { return }
+        busy = true
+        status.stringValue = command.operation == "export" ? "Exporting journey..." : "Saving journey..."
+        engineQueue.async { [self] in
+            let result = Result { try engine.send(command) }
+            DispatchQueue.main.async { [self] in
+                busy = false
+                switch result {
+                case .success(let response):
+                    state = response.state
+                    map = response.map
+                    if let content = response.catalog { catalog = content }
+                    blocked = false
+                    refresh(objective: response.objective ?? "")
+                    status.stringValue = command.operation == "export" ? "Journey exported." : "Journey saved on this Mac."
+                    if smoke { advanceSmoke() }
+                    else { resolveDialogue() }
+                case .failure(let error):
+                    if smoke { failSmoke(error.localizedDescription) }
+                    if command.operation != "export" { blocked = true }
+                    status.stringValue = blocked ? "Gameplay paused. Use Journey > Reload, Import, or New Journey." : "Export failed."
+                    alert("Journey needs attention", error.localizedDescription + (blocked ? "\n\nGameplay is paused to protect your save." : ""))
+                }
+            }
+        }
+    }
+
+    private func act(_ action: GameAction) {
+        guard !busy, !blocked, state != nil else { return }
+        request(Request(operation: "action", action: action))
+    }
+
+    private func refresh(objective value: String) {
+        guard let state = state, let map = map, let catalog = catalog else { return }
+        let h = state.hero
+        hero.stringValue = "\(h.name)\nLevel \(h.level) / \(state.won ? "Lightkeeper" : "Wayfarer")"
+        statistics.stringValue = """
+        Vitality  \(h.hp) / \(h.maxHp)
+        Aether   \(h.mana) / \(h.maxMana)
+        Experience  \(h.xp) / \(h.level * 35)
+
+        \(h.gold) gold / \(h.food) rations
+        Attack \(h.attack) / Defense \(h.defense)
+        \(h.potions) draughts / \(h.ether) vials
+        \(h.poisoned ? "POISONED - seek healing" : "")
+        """
+        location.stringValue = map.name
+        let nearby = map.entities.filter {
+            !state.flags.contains("removed:\($0.id)") && abs($0.x - state.x) + abs($0.y - state.y) <= 1
+        }.sorted { abs($0.x - state.x) + abs($0.y - state.y) < abs($1.x - state.x) + abs($1.y - state.y) }.first
+        coordinates.stringValue = "Day \(state.day) / [\(state.x), \(state.y)] / " + (nearby.map { "\($0.name) - E to interact" } ?? map.kind.capitalized)
+        objective.stringValue = value
+        virtues.arrangedSubviews.forEach { virtues.removeArrangedSubview($0); $0.removeFromSuperview() }
+        for virtue in catalog.virtues {
+            let score = h.virtues[virtue.id] ?? 0
+            virtues.addArrangedSubview(text("\(virtue.name)    \(score) / 100", size: 12, color: NSColor(hex: virtue.color)))
+        }
+        messages.arrangedSubviews.forEach { messages.removeArrangedSubview($0); $0.removeFromSuperview() }
+        // Most recent messages appear first, so no scrolling is needed after a turn.
+        for message in state.messages.suffix(35).reversed() {
+            let color = ["danger": "#D6A28D", "warning": "#D4B77D", "good": "#A7C6A0", "loot": "#D0BD83", "muted": "#8A9F7B"][message.tone] ?? "#BDCAA9"
+            let label = text(message.text, size: 12, color: NSColor(hex: color))
+            messages.addArrangedSubview(label)
+            label.widthAnchor.constraint(equalTo: messages.widthAnchor).isActive = true
+        }
+        if let fight = state.battle, let creature = catalog.creatures.first(where: { $0.id == fight.creatureId }) {
+            battle.stringValue = "\(fight.boss ? "GUARDIAN / " : "")\(creature.name): \(fight.hp)/\(fight.maxHp) HP\nWeak to \(creature.weakness) / Ward \(fight.ward) / Chilled \(fight.chilled)"
+        } else { battle.stringValue = "" }
+        battle.isHidden = state.battle == nil
+        primary.attributedTitle = NSAttributedString(string: state.battle == nil ? "Interact [E]" : "Strike [Space]",
+            attributes: [.foregroundColor: NSColor(hex: "#E5CC83")])
+        secondary.attributedTitle = NSAttributedString(string: state.battle == nil ? "Camp [R]" : "Guard [G]",
+            attributes: [.foregroundColor: NSColor(hex: "#E5CC83")])
+        retreat.isEnabled = state.battle != nil
+        mapView.state = state; mapView.map = map; mapView.needsDisplay = true
+        mapView.setAccessibilityLabel("\(map.name), position \(state.x), \(state.y). Move with arrow keys or WASD; E to interact.")
+        window.makeFirstResponder(mapView)
+    }
+
+    private func resolveDialogue() {
+        guard let dialogue = state?.dialogue, !blocked else { return }
+        let notes = FieldWindow(title: dialogue.title, owner: window)
+        notes.body.addArrangedSubview(text(dialogue.speaker, size: 17, color: .secondaryLabelColor))
+        notes.body.addArrangedSubview(text(dialogue.text, size: 16))
+        var result = GameAction(command: "close")
+        for choice in dialogue.choices {
+            notes.body.addArrangedSubview(ActionButton(choice.text) { [weak notes] in
+                result = GameAction(command: "choose", choice: choice.id)
+                notes?.finish()
+            })
+        }
+        notes.present()
+        act(result)
+    }
+
+    private func key(_ event: NSEvent) -> Bool {
+        if event.modifierFlags.intersection([.command, .control, .option]).isEmpty == false { return false }
+        if busy || NSApp.modalWindow != nil { return false }
+        let character = event.charactersIgnoringModifiers?.lowercased() ?? ""
+        let action: GameAction?
+        switch event.keyCode {
+        case 123: action = GameAction(command: "move", dx: -1)
+        case 124: action = GameAction(command: "move", dx: 1)
+        case 125: action = GameAction(command: "move", dy: 1)
+        case 126: action = GameAction(command: "move", dy: -1)
+        case 96: reload(); return true
+        case 122: panel("help"); return true
+        default:
+            switch character {
+            case "w": action = GameAction(command: "move", dy: -1)
+            case "s": action = GameAction(command: "move", dy: 1)
+            case "a": action = GameAction(command: "move", dx: -1)
+            case "d": action = GameAction(command: "move", dx: 1)
+            case "e", " ": action = GameAction(command: state?.battle == nil ? "interact" : "attack")
+            case "r": action = GameAction(command: "camp")
+            case "g": action = GameAction(command: "guard")
+            case "f": action = GameAction(command: "flee")
+            case "1": action = GameAction(command: "potion", target: "health")
+            case "2": action = GameAction(command: "potion", target: "ether")
+            default:
+                let panels = ["m": "atlas", "j": "journal", "c": "spells", "b": "bestiary", "v": "path"]
+                if let name = panels[character] { panel(name); return true }
+                return false
+            }
+        }
+        if let action = action, !event.isARepeat || action.command == "move" { act(action) }
+        return true
+    }
+
+    private func selectTile(_ x: Int, _ y: Int) {
+        guard let state = state, let map = map, state.battle == nil,
+              x >= 0, y >= 0, x < map.width, y < map.height else { return }
+        if let entity = map.entities.first(where: { $0.x == x && $0.y == y && !state.flags.contains("removed:\($0.id)") }),
+           abs(x - state.x) + abs(y - state.y) <= 1 {
+            act(GameAction(command: "interact", target: entity.id))
+        } else if x == state.x && y == state.y { act(GameAction(command: "interact")) }
+        else if abs(x - state.x) > abs(y - state.y) { act(GameAction(command: "move", dx: x > state.x ? 1 : -1)) }
+        else { act(GameAction(command: "move", dy: y > state.y ? 1 : -1)) }
+    }
+
+    @objc private func openField(_ sender: NSMenuItem) { panel(sender.representedObject as? String ?? "help") }
+
+    private func panel(_ name: String) {
+        guard !busy, NSApp.modalWindow == nil else { return }
+        guard let state = state, let catalog = catalog, !blocked else {
+            alert("Journey not loaded", "Use Journey > Reload, Import, or New Journey to continue.")
+            return
+        }
+        let title = ["spells": "The Grimoire", "atlas": "Atlas of the Verdant Reach", "journal": "The Chronicle",
+                     "bestiary": "Creatures of the Reach", "path": "The Eightfold Path", "character": state.hero.name][name] ?? "A Traveler's Field Guide"
+        let notes = FieldWindow(title: title, owner: window, width: name == "atlas" ? 850 : 700)
+        var selectedSpell: String?
+        switch name {
+        case "spells":
+            notes.body.addArrangedSubview(text("Aether: \(state.hero.mana)/\(state.hero.maxMana). Each combat spell gives your opponent a turn."))
+            for spell in catalog.spells {
+                notes.body.addArrangedSubview(text("\(spell.name) / \(spell.element) / Level \(spell.level)", size: 19))
+                notes.body.addArrangedSubview(text(spell.description))
+                let button = ActionButton("Cast / \(spell.cost) aether") { [weak notes] in
+                    selectedSpell = spell.id
+                    notes?.finish()
+                }
+                button.isEnabled = state.hero.level >= spell.level && state.hero.mana >= spell.cost
+                    && !(state.battle == nil && ["fire", "frost", "radiant", "aether", "protection"].contains(spell.element))
+                    && !(state.battle != nil && spell.id == "recall")
+                notes.body.addArrangedSubview(button)
+            }
+        case "atlas":
+            let atlas = MapView()
+            atlas.atlas = true; atlas.map = catalog.atlas; atlas.state = state
+            notes.body.addArrangedSubview(atlas)
+            atlas.widthAnchor.constraint(equalTo: notes.body.widthAnchor).isActive = true
+            atlas.heightAnchor.constraint(equalTo: atlas.widthAnchor, multiplier: 76.0 / 96.0).isActive = true
+            notes.body.addArrangedSubview(text("Gold squares: cities. Rose squares: dungeons. Your overworld position is outlined. The atlas is a guide, not a teleport."))
+            for realm in catalog.realms {
+                notes.body.addArrangedSubview(text("\(realm.city) [\(realm.x), \(realm.y)] / \(realm.dungeon) [\(realm.dungeonX), \(realm.dungeonY)]"))
+            }
+        case "journal":
+            if state.won { notes.body.addArrangedSubview(text("The Heart is restored. Aetheria remembers your light.", size: 20)) }
+            for entry in state.journal.reversed() {
+                notes.body.addArrangedSubview(text("Day \(entry.day) / \(entry.title)", size: 19))
+                notes.body.addArrangedSubview(text(entry.text))
+            }
+        case "bestiary":
+            for creature in catalog.creatures {
+                notes.body.addArrangedSubview(text(creature.name, size: 20, color: NSColor(hex: creature.color)))
+                notes.body.addArrangedSubview(text("\(creature.family) / Tier \(creature.tier) / \(creature.hp) HP / \(creature.attack) attack / \(creature.defense) defense"))
+                notes.body.addArrangedSubview(text(creature.description))
+                notes.body.addArrangedSubview(text("Weakness: \(creature.weakness) / Ability: \(creature.ability.isEmpty ? "None" : creature.ability)"))
+            }
+        case "path":
+            notes.body.addArrangedSubview(text("Begin at 15. An elder's deeper lesson gives +25; the guardian's seal gives +20. At 60 virtue, meditate with the seal at its city's shrine. Eight awakened virtues open the First Light at [47, 30]. Shrine offerings cost 15 gold for +5 virtue; mastery at 100 is optional."))
+            for realm in catalog.realms {
+                guard let virtue = catalog.virtues.first(where: { $0.id == realm.virtue }) else { continue }
+                notes.body.addArrangedSubview(text("\(virtue.name) / \(state.hero.virtues[virtue.id] ?? 0)/100", size: 20, color: NSColor(hex: virtue.color)))
+                notes.body.addArrangedSubview(text(virtue.principle))
+                let lesson = state.flags.contains("quest:\(realm.id)") ? "Learned" : "Awaiting"
+                let seal = state.flags.contains("seal:\(realm.id)") ? "Recovered" : "Awaiting"
+                let attuned = state.flags.contains("attuned:\(realm.id)") ? "Awakened" : "Awaiting"
+                notes.body.addArrangedSubview(text("Elder in \(realm.city): \(lesson)\nSeal in \(realm.dungeon): \(seal)\nShrine in \(realm.city): \(attuned)"))
+            }
+        case "character":
+            let h = state.hero
+            notes.body.addArrangedSubview(text("Level \(h.level) / \(state.won ? "Lightkeeper" : "Wayfarer")", size: 22))
+            notes.body.addArrangedSubview(text(statistics.stringValue, size: 17))
+            notes.body.addArrangedSubview(text("Weapon rank \(h.weapon)/3 / Armor rank \(h.armor)/3\nLeveling restores vitality and aether, adds 9 maximum health and 5 maximum aether, and improves attack and defense. City smiths upgrade weapons and armor."))
+        default:
+            for (heading, body) in [
+                ("Walk the Reach", "WASD or arrows: move. E: enter, speak, loot, stairs or shrine while on or next to it. Click a nearby tile to walk toward it. R: camp for 3 rations. M: atlas. J: chronicle. C: spells. B: bestiary. V: virtues. 1/2: draught/vial. Escape closes field notes. F5 or Command+R reloads."),
+                ("Face the dark", "Space/E: strike. G: guard and recover 3 aether. F: retreat. Every attack, spell or potion gives the enemy a turn. Matching elemental weaknesses deals 50% more damage. Fire suppresses regeneration; frost weakens two attacks. Aether spark never costs mana."),
+                ("The Eightfold Path", "Visit every city elder, choose a lesson, and recover the seal on each dungeon's third depth. With a seal and at least 60 of its virtue, meditate at the city's shrine. All eight awakenings open the First Light at [47, 30]. Defeat the Unmaker, then interact with the Heart."),
+                ("Stay a little longer", "Roads prevent random encounters. Camping above ground restores half your health and mana and cures poison. Inns restore you for 10 gold. Wells restore 8 aether daily. Defeat returns you to Hearthmere with seals, virtues and upgrades intact, costing at most 12 gold."),
+                ("Your first steps", "Press E to enter Hearthmere. Walk north to Sister Elowen in the central square. Stock up, then visit the Hollow Root at [56, 44]. Its guardian is weak to fire."),
+                ("Your journey", "Every action autosaves in ~/Library/Application Support/Aetheria/saves. Command+N: new; Command+O: import; Command+Shift+S: export. Windows and original web saves are compatible. Import and starting over preserve a .bak backup. Save failures pause gameplay; use Journey > Reload to retry.")
+            ] {
+                notes.body.addArrangedSubview(text(heading, size: 20))
+                notes.body.addArrangedSubview(text(body))
+            }
+        }
+        if smoke {
+            let timer = Timer(timeInterval: 0.02, repeats: false) { _ in
+                notes.contentView?.layoutSubtreeIfNeeded()
+                if notes.body.frame.width < 200 || notes.body.frame.height <= 0 {
+                    self.failSmoke("Field notes layout collapsed: \(name)")
+                }
+                if name == "help" || name == "atlas" { self.saveSmokeSnapshot(notes.contentView!, suffix: "-\(name)") }
+                self.smokePanels.insert(name)
+                notes.finish()
+            }
+            RunLoop.main.add(timer, forMode: .modalPanel)
+        }
+        let response = notes.present()
+        if smoke && response != .stop { failSmoke("Field notes did not complete their modal session: \(name)") }
+        if let spell = selectedSpell { act(GameAction(command: "cast", target: spell)) }
+        window.makeFirstResponder(mapView)
+    }
+
+    @objc private func newJourney() {
+        guard !busy, NSApp.modalWindow == nil else { return }
+        let prompt = NSAlert()
+        prompt.messageText = "Begin a new journey?"
+        prompt.informativeText = "This replaces your current journey and retains it as a .bak backup."
+        prompt.addButton(withTitle: "Cancel")
+        prompt.addButton(withTitle: "Begin New Journey")
+        let name = NSTextField(string: "The Wanderer")
+        name.frame = NSRect(x: 0, y: 0, width: 300, height: 24)
+        prompt.accessoryView = name
+        if prompt.runModal() == .alertSecondButtonReturn { request(Request(operation: "new", name: name.stringValue)) }
+    }
+
+    @objc private func importJourney() {
+        guard !busy, NSApp.modalWindow == nil else { return }
+        let picker = NSOpenPanel()
+        picker.title = "Import an Aetheria saved journey"
+        picker.canChooseDirectories = false
+        picker.allowsMultipleSelection = false
+        picker.allowedContentTypes = [.json, .data]
+        guard picker.runModal() == .OK, let url = picker.url else { return }
+        let prompt = NSAlert()
+        prompt.messageText = "Replace your current journey?"
+        prompt.informativeText = "The selected save will be validated. Your current save is retained as a .bak backup."
+        prompt.addButton(withTitle: "Cancel"); prompt.addButton(withTitle: "Import")
+        if prompt.runModal() == .alertSecondButtonReturn { request(Request(operation: "import", path: url.path)) }
+    }
+
+    @objc private func exportJourney() {
+        guard !busy, !blocked, state != nil, NSApp.modalWindow == nil else { return }
+        let picker = NSSavePanel()
+        picker.title = "Export your Aetheria journey"
+        picker.nameFieldStringValue = "Aetheria-journey.json"
+        picker.allowedContentTypes = [.json]
+        if picker.runModal() == .OK, let url = picker.url { request(Request(operation: "export", path: url.path)) }
+    }
+
+    @objc private func reload() {
+        guard NSApp.modalWindow == nil else { return }
+        request(Request(operation: "load"))
+    }
+    @objc private func showSaves() { NSWorkspace.shared.open(saveDirectory) }
+    @objc private func about() {
+        NSApp.orderFrontStandardAboutPanel(options: [
+            .applicationName: "Aetheria: The Eightfold Path",
+            .applicationVersion: "1.1.0",
+            .credits: NSAttributedString(string: "Native macOS AppKit interface with a shared .NET 10 game engine.\nEight cities. Twenty-four dungeon depths. Eight virtues. One shared dawn.")
+        ])
+    }
+    @objc private func quit() { NSApp.terminate(nil) }
+
+    private func alert(_ title: String, _ message: String) {
+        let prompt = NSAlert()
+        prompt.alertStyle = .warning; prompt.messageText = title; prompt.informativeText = message
+        prompt.runModal()
+    }
+
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        if busy { NSSound.beep(); return false }
+        NSApp.terminate(nil)
+        return false
+    }
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        if busy { NSSound.beep(); return .terminateCancel }
+        return .terminateNow
+    }
+    func applicationWillTerminate(_ notification: Notification) {
+        engine?.stop()
+        if lockDescriptor >= 0 { close(lockDescriptor) }
+    }
+
+    private func failSmoke(_ message: String) -> Never {
+        FileHandle.standardError.write(Data("Mac smoke check failed: \(message)\n".utf8))
+        engine?.stop()
+        exit(1)
+    }
+
+    private func saveSmokeSnapshot(_ view: NSView, suffix: String = "") {
+        guard let index = CommandLine.arguments.firstIndex(of: "--snapshot"),
+              CommandLine.arguments.count > index + 1 else { return }
+        let destination = URL(fileURLWithPath: CommandLine.arguments[index + 1])
+        let url = suffix.isEmpty ? destination : URL(fileURLWithPath: destination.deletingPathExtension().path + suffix + ".png")
+        do {
+            guard let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) else {
+                failSmoke("Cannot create native snapshot")
+            }
+            view.effectiveAppearance.performAsCurrentDrawingAppearance {
+                view.cacheDisplay(in: view.bounds, to: bitmap)
+            }
+            guard let png = bitmap.representation(using: .png, properties: [:]) else { failSmoke("Cannot encode native snapshot") }
+            try png.write(to: url)
+        } catch { failSmoke(error.localizedDescription) }
+    }
+
+    private func advanceSmoke() {
+        guard let state = state, let catalog = catalog else { failSmoke("Missing state or catalog") }
+        switch smokeStep {
+        case 0:
+            guard catalog.creatures.count == 23, catalog.spells.count == 8,
+                  catalog.realms.count == 8, state.mapId == "world" else { failSmoke("Incomplete game content") }
+            smokeStep = 1
+            act(GameAction(command: "interact"))
+        case 1:
+            guard state.mapId == "city-hearth" else { failSmoke("Native action did not enter Hearthmere") }
+            smokeStep = 2
+            act(GameAction(command: "move", dy: -1))
+        case 2:
+            guard state.y == 21 else { failSmoke("Native movement did not update") }
+            smokeStep = 3
+            act(GameAction(command: "cast", target: "mend"))
+        case 3:
+            guard state.hero.mana == 20 else { failSmoke("Native spell did not reach .NET engine") }
+            smokeStep = 4
+            request(Request(operation: "export", path: saveDirectory.appendingPathComponent("export.json").path))
+        case 4:
+            smokeStep = 5
+            request(Request(operation: "new", name: "Mac Wayfarer"))
+        case 5:
+            guard state.hero.name == "Mac Wayfarer", state.mapId == "world" else { failSmoke("New journey failed") }
+            smokeStep = 6
+            request(Request(operation: "import", path: saveDirectory.appendingPathComponent("export.json").path))
+        case 6:
+            guard state.mapId == "city-hearth", state.y == 21, state.hero.mana == 20 else { failSmoke("Import did not restore exported journey") }
+            for name in ["spells", "atlas", "journal", "bestiary", "path", "character", "help"] { panel(name) }
+            guard smokePanels.count == 7 else { failSmoke("Not every field guide opened: \(smokePanels.sorted())") }
+            let originalFrame = window.frame
+            window.setContentSize(NSSize(width: 940, height: 640))
+            window.contentView?.layoutSubtreeIfNeeded()
+            guard mapView.bounds.height >= 240, mapView.bounds.width >= 200 else { failSmoke("Resized map layout collapsed") }
+            window.setFrame(originalFrame, display: true)
+            window.contentView?.layoutSubtreeIfNeeded()
+            guard mapView.bounds.width >= 200, mapView.bounds.height >= 240 else { failSmoke("Map layout collapsed") }
+            guard let log = logScroll.documentView, log.frame.height > 0 else { failSmoke("Chronicle layout collapsed") }
+            if let view = window.contentView { saveSmokeSnapshot(view) }
+            engine?.stop()
+            do {
+                if let directory = smokeDirectory { try FileManager.default.removeItem(at: directory) }
+            } catch { failSmoke(error.localizedDescription) }
+            print("Native Mac smoke check passed: window, map, .NET content, movement, spell, new journey, export and import.")
+            NSApp.terminate(nil)
+        default: failSmoke("Unknown smoke step")
+        }
+    }
+}

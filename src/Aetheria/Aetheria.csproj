@@ -6,6 +6,9 @@
     <EnableWindowsTargeting>true</EnableWindowsTargeting>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
+    <Version>1.0.0</Version>
+    <Product>Aetheria: The Eightfold Path</Product>
+    <Description>An original fantasy role-playing game for Windows.</Description>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../Aetheria.Core/Aetheria.Core.csproj" />

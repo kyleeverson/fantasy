@@ -1,10 +1,36 @@
 # Aetheria: The Eightfold Path
 
-An original, single-player **Windows desktop fantasy RPG**, built with **.NET 10 and WPF**. Maps, character panels, combat, dialogue, spellbooks, and field guides are native desktop controls and C# drawing code. **No browser, ASP.NET server, WebView, JavaScript, or internet connection is needed to play.**
+An original, single-player **Windows and macOS desktop fantasy RPG** with a shared **.NET 10 game engine**. Windows uses native WPF controls and C# drawing; the new **Mac version 1.1.0** uses native Apple AppKit controls and Swift drawing. **No browser, ASP.NET server, WebView, JavaScript, or internet connection is needed to play.** The existing Windows release remains version 1.0.0.
+
+## Play on Mac
+
+Open **`artifacts/osx-arm64/Aetheria.app`** on an Apple Silicon Mac, or **`artifacts/osx-x64/Aetheria.app`** on an Intel Mac. Both require **macOS 15 or newer** and include their own .NET runtime. For distribution, use the matching **`Aetheria-1.1.0-osx-arm64.zip`** or **`Aetheria-1.1.0-osx-x64.zip`** in the same directory. Unzip it and drag **Aetheria.app** to Applications, then launch it normally.
+
+The Mac edition includes the complete adventure, native map rendering, combat and spells, dialogue, virtue progression, atlas, chronicle, bestiary, character panel, and native save file pickers. It runs the shared .NET engine as a private local child process over standard input/output, not an HTTP server. No Terminal window or separately installed .NET is needed to play.
+
+These builds are **ad-hoc signed locally, not Developer ID signed or notarized**. Downloaded copies may be blocked by Gatekeeper. For a build you trust, use macOS System Settings > Privacy & Security > Open Anyway when available. Public distribution should use Developer ID signing and Apple notarization; local signature verification is not a substitute.
+
+Quit Aetheria before replacing it with a newer version. To uninstall, move the app to Trash. Saves are outside the app bundle, so replacing or removing the app preserves your journey.
+
+## Build a Mac application
+
+On macOS, install the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) and Apple's Xcode Command Line Tools (`xcode-select --install`), then run:
+
+```sh
+bash build-macos.sh             # Apple Silicon
+bash build-macos.sh osx-x64     # Intel
+open artifacts/osx-arm64/Aetheria.app
+```
+
+The build produces a self-contained `.app` bundle and a versioned ZIP under `artifacts/<runtime>/`. It compiles the AppKit client with Apple's Swift compiler, bundles the matching .NET engine, and applies and verifies local ad-hoc signatures. Build on a Mac; the Windows project and installer do not change. Update both `src/Aetheria.Mac/Info.plist` version fields and the Mac engine project's `Version` for a new Mac release.
 
 ## Play on Windows
 
-Double-click **`artifacts/win-x64/Aetheria.exe`** after publishing. This is a self-contained application: the player does not need the .NET runtime installed. Windows may show its normal warning for an unsigned downloaded application; the executable is not code-signed.
+Run **`artifacts/installer/Aetheria-Setup-1.0.0-win-x64.exe`** to install the game for your Windows account. Setup creates Start menu shortcuts, optionally adds a desktop shortcut, and registers an uninstaller in Windows Settings > Apps. No administrator access or separate .NET installation is required.
+
+The installer supports Windows 10 22H2 and newer 64-bit Windows versions. It installs to `%LOCALAPPDATA%\Programs\Aetheria`. Re-running the same or a newer installer updates the program in place; older installers will not replace a newer installed version. Close the game before installing or uninstalling. **Saved journeys are kept during updates and uninstalling.**
+
+Alternatively, double-click the portable **`artifacts/win-x64/Aetheria.exe`** after publishing. Both the game and installer are unsigned; Windows may show its normal warning for unsigned downloaded applications.
 
 To run from source, install the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) on Windows:
 
@@ -24,6 +50,30 @@ Output: **`artifacts/win-x64/Aetheria.exe`**. Copy that executable to a Windows 
 
 The equivalent helper is `.\publish-windows.ps1`. For Windows ARM64, use `.\publish-windows.ps1 -Runtime win-arm64`, or replace `win-x64` in the publish command. The solution enables Windows targeting so it can also be cross-built and published on macOS/Linux, although the desktop UI must be run on Windows.
 
+## Build the Windows installer
+
+Install the .NET 10 SDK and [NSIS 3](https://nsis.sourceforge.io/Download), then run:
+
+```powershell
+.\build-installer.ps1
+```
+
+The script publishes the self-contained x64 game, reads `Version` and `FileVersion` from its project, and builds **`artifacts/installer/Aetheria-Setup-1.0.0-win-x64.exe`**. NSIS is found on `PATH` or in its standard Windows installation folders. Installer compiler warnings fail the build. Change the project's numeric `Version` when releasing an update; do not rename a setup file to imply a new version.
+
+The installer source is `installer/Aetheria.nsi`. It packages only the game executable and README, not save files, debug symbols, or development tools. Installation is per-user; the uninstaller removes only known program files, shortcuts, and its own Windows app registration. It never recursively deletes an installation directory or touches `%LOCALAPPDATA%\Aetheria\saves`.
+
+NSIS can also cross-build setup on macOS (`brew install makensis`) or Linux. After publishing the x64 game, supply absolute paths and the project's versions to the compiler, for example from the repository root:
+
+```sh
+mkdir -p artifacts/installer
+makensis -WX -DAPP_VERSION=1.0.0 -DAPP_FILE_VERSION=1.0.0.0 \
+  "-DAPP_DIR=$PWD/artifacts/win-x64" \
+  "-DOUTPUT_FILE=$PWD/artifacts/installer/Aetheria-Setup-1.0.0-win-x64.exe" \
+  installer/Aetheria.nsi
+```
+
+For unattended deployment under the player's account, setup and uninstall support `/S`. An unattended installation does not launch the game or create the optional desktop shortcut on a fresh install. If the game is running, setup/uninstall exits with an error instead of closing it. No network access is needed during installation.
+
 ## Controls
 
 | Action | Key |
@@ -39,9 +89,9 @@ The equivalent helper is `.\publish-windows.ps1`. For Windows ARM64, use `.\publ
 | Atlas / chronicle / bestiary / virtue path | M / J / B / V |
 | Help / close field notes | F1 / Escape |
 | Reload the saved journey | F5 |
-| New / import / export journey | Ctrl+N / Ctrl+O / Ctrl+Shift+S |
+| New / import / export journey | Ctrl+N / Ctrl+O / Ctrl+Shift+S (Mac: Command instead of Ctrl) |
 
-All actions are also available through buttons or the menu. Click a nearby tile to walk toward it, or click an adjacent person or entrance to interact. The window is resizable, the map adapts to its viewport, and field notes scroll. Native Windows sound feedback is opt-in under Help.
+All actions are also available through buttons or the menu. Click a nearby tile to walk toward it, or click an adjacent person or entrance to interact. The window is resizable, the map adapts to its viewport, and field notes scroll. Mac also supports **Command+R** to reload; laptops may require Fn for F1/F5. Native Windows sound feedback is opt-in under Help.
 
 The game is turn-based. Nothing moves or attacks while you read or choose a spell.
 
@@ -81,19 +131,25 @@ Awaken all eight virtues to enter the **First Light at [47, 30]**. Defeat the Un
 - Inns fully restore health and aether for 10 gold. Camping restores half the maximum of each for 3 rations. Wells restore 8 aether once per game day.
 - Defeat returns you to Hearthmere, costs at most 12 gold, and preserves virtues, seals, and upgrades. Hunger cannot reduce health below 1.
 
-## Saves and migration from the web version
+## Saves and migration
 
-Every action atomically autosaves to:
+Every action atomically autosaves. On Windows:
 
 ```text
 %LOCALAPPDATA%\Aetheria\saves\ae7e8100000040008000000000000001.json
 ```
 
-The application allows one running instance per Windows session to protect the active journey. Each Windows user has their own save folder.
+On Mac:
+
+```text
+~/Library/Application Support/Aetheria/saves/ae7e8100000040008000000000000001.json
+```
+
+The Windows app allows one running instance per Windows session. The Mac app holds an exclusive file lock for the active journey; a second copy cannot write to the same save. Each operating-system account has its own save folder.
 
 **Journey > Export saved journey** creates a portable JSON copy. **Journey > Import saved journey** validates and loads a JSON save. Importing or starting over requires confirmation and retains the previous save as a `.bak` file in the save folder. You can import that backup to restore it. Invalid saves produce an explicit error and do not replace the active save. Gameplay pauses after an autosave failure; F5 retries loading without pretending that the failed action was saved.
 
-Existing web-version saves remain compatible. Copy the desired JSON file from the old **`src/Aetheria/App_Data/saves/`** directory to Windows, then choose **Journey > Import saved journey**. Those old save files are not deleted by the conversion. Browser cookies are no longer used.
+**Windows, Mac, and original web-version saves use the same version-one JSON format.** Export on one platform and import on the other to transfer a journey; saves are not automatically synchronized. For web saves, copy the desired JSON file from the old **`src/Aetheria/App_Data/saves/`** directory, then choose **Journey > Import saved journey**. Those old save files are not deleted. Browser cookies are no longer used.
 
 ## Source layout
 
@@ -111,7 +167,19 @@ src/Aetheria/
   MapControl.cs       Native C# pixel-art map and atlas rendering
   FieldWindow.cs      Native modal dialogue and codex windows
   Properties/PublishProfiles/Windows.pubxml
+src/Aetheria.Mac.Engine/
+  Program.cs          Local JSON-lines host for the shared .NET engine/store
+src/Aetheria.Mac/
+  main.swift          Native AppKit entry point
+  App.swift           Mac window, controls, menus, dialogue, file pickers and guides
+  MapView.swift       Native tile-map and atlas drawing
+  Models.swift        Typed engine protocol and local process connection
+  Info.plist          Mac bundle identity, version and minimum OS
 tests/Aetheria.Checks/ Dependency-free, cross-platform gameplay checks
+tests/check-macos.py   Packaged Mac engine protocol and save regression checks
+installer/Aetheria.nsi Per-user Windows setup and uninstaller
+build-installer.ps1    Publish and build a versioned Windows setup executable
+build-macos.sh         Build self-contained Apple Silicon or Intel app and ZIP
 ```
 
 ## Verify
@@ -123,4 +191,15 @@ dotnet run --project tests/Aetheria.Checks
 
 The checks run without Windows or a graphical desktop. They cover every map and point of interest, movement, dialogue validation, virtues, spell effects, combat, shops, loot, resting, defeat, sanctuary gates, concurrent saves, save reloads, corrupt-save preservation, desktop import/export and web-save compatibility, backup recovery, and a full legal-action campaign from a new character to the ending.
 
-Compilation and headless checks do not replace a Windows UI smoke test. On Windows, verify startup, resizing, keyboard and mouse movement, combat and spell selection, modal dialogue, native file dialogs, and save recovery before distributing a release.
+After building the Mac app, run the packaged engine checks with Python 3 and the native UI smoke check in a logged-in Mac desktop session:
+
+```sh
+python3 tests/check-macos.py artifacts/osx-arm64/Aetheria.app
+artifacts/osx-arm64/Aetheria.app/Contents/MacOS/Aetheria --smoke-test
+```
+
+The protocol checks cover commands, combat, dialogue choices, save round trips, reload, malformed requests, and corrupt/missing import files without replacing the active save. The native check opens a real AppKit window, renders the map, performs movement and spellcasting through the packaged .NET engine, creates and transfers journeys, opens each field guide, and checks resized layout. Both use temporary saves, never your real journey. Add `--snapshot /absolute/path/preview.png` to capture the native window content during the UI check. Only execute the Intel app's checks on an Intel Mac or a Mac with Rosetta available.
+
+Before distributing a Mac release, also exercise real keyboard/mouse input, dialogue choices, battle buttons, file picker cancel/replace behavior, a second application copy, save-failure recovery, upgrading the app bundle, and launching a downloaded/notarized build on a clean machine. Ad-hoc signing does not verify Gatekeeper approval.
+
+Compilation and headless checks do not replace a Windows UI smoke test. On Windows, verify startup, resizing, keyboard and mouse movement, combat and spell selection, modal dialogue, native file dialogs, and save recovery before distributing a release. Installer release checks should cover a clean standard-user install, desktop-shortcut selection, reinstall/upgrade, downgrade rejection, refusal while the game is running, silent installation, and uninstall with a saved journey still present.
