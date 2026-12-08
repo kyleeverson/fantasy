@@ -1,8 +1,5 @@
 using Aetheria.Game;
 using System.Text.Json;
-using Microsoft.AspNetCore.Hosting;
-using Microsoft.Extensions.FileProviders;
-using Microsoft.Extensions.Logging.Abstractions;
 
 var world = new World();
 var engine = new GameEngine(world);
@@ -206,21 +203,20 @@ Test("The final gate and Heart cannot bypass the Eightfold Path", () =>
 Test("Atomic saves survive new stores, concurrent actions, and separate journeys", () =>
 {
     var directory = System.IO.Path.Combine(System.IO.Path.GetTempPath(), $"aetheria-checks-{Guid.NewGuid():N}");
-    var environment = new CheckEnvironment { ContentRootPath = directory };
-    var store = new GameStore(engine, environment, NullLogger<GameStore>.Instance);
+    var store = new GameStore(engine, world, directory);
     var id = Guid.NewGuid();
     try
     {
         store.Execute(id, reset: true, name: "Persistence").GetAwaiter().GetResult();
         Task.WhenAll(Enumerable.Range(0, 10).Select(_ => store.Execute(id, new("camp")))).GetAwaiter().GetResult();
-        var restarted = new GameStore(engine, environment, NullLogger<GameStore>.Instance);
+        var restarted = new GameStore(engine, world, directory);
         var snapshot = JsonSerializer.SerializeToElement(restarted.Execute(id).GetAwaiter().GetResult(), new JsonSerializerOptions(JsonSerializerDefaults.Web));
         Check(snapshot.GetProperty("hero").GetProperty("name").GetString() == "Persistence", "Name survives a new store instance");
         Check(snapshot.GetProperty("hero").GetProperty("food").GetInt32() == 10, "Concurrent actions never lose resource updates");
         Check(snapshot.GetProperty("turn").GetInt32() == 120, "Concurrent actions all persist their turns");
         var other = JsonSerializer.SerializeToElement(restarted.Execute(Guid.NewGuid()).GetAwaiter().GetResult(), new JsonSerializerOptions(JsonSerializerDefaults.Web));
         Check(other.GetProperty("hero").GetProperty("food").GetInt32() == 40, "Separate journey IDs have isolated progress");
-        var save = System.IO.Path.Combine(directory, "App_Data", "saves", $"{id:N}.json");
+        var save = restarted.SavePath(id);
         File.WriteAllText(save, "{damaged");
         var reported = false;
         try { restarted.Execute(id).GetAwaiter().GetResult(); }
@@ -229,14 +225,67 @@ Test("Atomic saves survive new stores, concurrent actions, and separate journeys
     }
     finally
     {
-        var saves = System.IO.Path.Combine(directory, "App_Data", "saves");
-        if (Directory.Exists(saves))
+        if (Directory.Exists(directory))
         {
-            foreach (var file in Directory.GetFiles(saves)) File.Delete(file);
-            Directory.Delete(saves);
-            Directory.Delete(System.IO.Path.Combine(directory, "App_Data"));
+            foreach (var file in Directory.GetFiles(directory)) File.Delete(file);
             Directory.Delete(directory);
         }
+    }
+});
+
+Test("Desktop save import/export preserves web journeys and protects existing progress", () =>
+{
+    var directory = System.IO.Path.Combine(System.IO.Path.GetTempPath(), $"aetheria-migration-{Guid.NewGuid():N}");
+    Directory.CreateDirectory(directory);
+    var store = new GameStore(engine, world, directory);
+    var id = Guid.NewGuid();
+    var source = System.IO.Path.Combine(directory, "web-journey.json");
+    var exported = System.IO.Path.Combine(directory, "exported.json");
+    var options = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+    try
+    {
+        store.Execute(id, reset: true, name: "Desktop traveler").GetAwaiter().GetResult();
+        var legacy = engine.NewGame("Web traveler");
+        Place(legacy, "dungeon-hearth-2", 3, 3);
+        legacy.Hero.Level = 3; legacy.Hero.MaxHp = 66; legacy.Hero.MaxMana = 34;
+        legacy.Hero.Virtues["mercy"] = 60; legacy.Hero.Weapon = 1;
+        legacy.Flags.Add("quest:hearth");
+        legacy.Battle = new() { CreatureId = "wolf", Hp = 12, MaxHp = 22, EntityId = "dungeon-hearth-2-foe-a" };
+        legacy.Explored[legacy.MapId] = [3 * 33 + 3];
+        File.WriteAllText(source, JsonSerializer.Serialize(legacy, options));
+        var imported = store.Import(id, source).GetAwaiter().GetResult();
+        Check(imported.Hero.Name == "Web traveler" && imported.MapId == legacy.MapId, "The original web JSON format imports to the desktop");
+        Check(imported.Hero.Weapon == 1 && imported.Hero.Virtues["mercy"] == 60 && imported.Flags.Contains("quest:hearth"),
+            "Equipment, virtues, and quest flags survive migration");
+        Check(imported.Battle?.Hp == 12 && imported.Battle.EntityId == legacy.Battle.EntityId, "A battle can resume after import");
+        Check(JsonSerializer.Deserialize<GameState>(File.ReadAllText(store.SavePath(id) + ".bak"), options)!.Hero.Name == "Desktop traveler",
+            "Import backs up the replaced journey");
+        store.Export(id, exported).GetAwaiter().GetResult();
+        Check(JsonSerializer.Serialize(JsonSerializer.Deserialize<GameState>(File.ReadAllText(exported), options), options)
+            == JsonSerializer.Serialize(imported, options), "Export preserves the complete game state");
+        var before = File.ReadAllText(store.SavePath(id));
+        var malformedDialogue = engine.NewGame();
+        malformedDialogue.Dialogue = new("Broken choice", "Unknown", "This is not a valid saved choice.", [new("quest:unknown:good", "Invalid")]);
+        var invalidMap = engine.NewGame(); invalidMap.MapId = "nonexistent";
+        foreach (var invalid in new[] { "{broken", "{}", "{\"version\":2}", "{\"version\":1,\"mapId\":\"nonexistent\"}", "{\"version\":1,\"hero\":null}",
+            JsonSerializer.Serialize(malformedDialogue, options), JsonSerializer.Serialize(invalidMap, options) })
+        {
+            File.WriteAllText(source, invalid);
+            var rejected = false;
+            try { store.Import(id, source).GetAwaiter().GetResult(); }
+            catch (InvalidDataException) { rejected = true; }
+            Check(rejected && File.ReadAllText(store.SavePath(id)) == before, "Invalid imports never replace the active save");
+        }
+        var fresh = store.Execute(id, reset: true, name: "A new dawn").GetAwaiter().GetResult();
+        Check(fresh.Hero.Name == "A new dawn" && fresh.Flags.Count == 0, "New journey resets progression");
+        Check(File.ReadAllText(store.SavePath(id) + ".bak") == before, "Reset retains the previous journey as a backup");
+        var restored = store.Import(id, store.SavePath(id) + ".bak").GetAwaiter().GetResult();
+        Check(restored.Hero.Name == "Web traveler", "A backup can be imported even when it is the backup being replaced");
+    }
+    finally
+    {
+        foreach (var file in Directory.GetFiles(directory)) File.Delete(file);
+        Directory.Delete(directory);
     }
 });
 
@@ -361,14 +410,4 @@ static IEnumerable<Point> Neighbors(Point p)
 {
     yield return new(p.X, p.Y - 1); yield return new(p.X + 1, p.Y);
     yield return new(p.X, p.Y + 1); yield return new(p.X - 1, p.Y);
-}
-
-sealed class CheckEnvironment : IWebHostEnvironment
-{
-    public string ApplicationName { get; set; } = "Aetheria.Checks";
-    public string EnvironmentName { get; set; } = "Testing";
-    public string WebRootPath { get; set; } = "";
-    public IFileProvider WebRootFileProvider { get; set; } = new NullFileProvider();
-    public string ContentRootPath { get; set; } = "";
-    public IFileProvider ContentRootFileProvider { get; set; } = new NullFileProvider();
 }

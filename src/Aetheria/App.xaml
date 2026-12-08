@@ -1,0 +1,99 @@
+<Application x:Class="Aetheria.App"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+  <Application.Resources>
+    <SolidColorBrush x:Key="BackgroundBrush" Color="#111A15"/>
+    <SolidColorBrush x:Key="PanelBrush" Color="#1C281F"/>
+    <SolidColorBrush x:Key="BorderBrush" Color="#3E4B34"/>
+    <SolidColorBrush x:Key="TextBrush" Color="#E0E2CC"/>
+    <SolidColorBrush x:Key="MutedBrush" Color="#A0B192"/>
+    <SolidColorBrush x:Key="GoldBrush" Color="#CAB67E"/>
+    <SolidColorBrush x:Key="{x:Static SystemColors.MenuBrushKey}" Color="#243021"/>
+    <SolidColorBrush x:Key="{x:Static SystemColors.MenuTextBrushKey}" Color="#E0E2CC"/>
+    <Style TargetType="Window">
+      <Setter Property="Background" Value="{StaticResource BackgroundBrush}"/>
+      <Setter Property="Foreground" Value="{StaticResource TextBrush}"/>
+      <Setter Property="FontFamily" Value="Segoe UI"/>
+      <Setter Property="FontSize" Value="13"/>
+      <Setter Property="UseLayoutRounding" Value="True"/>
+    </Style>
+    <Style TargetType="TextBlock">
+      <Setter Property="Foreground" Value="{StaticResource TextBrush}"/>
+      <Setter Property="TextWrapping" Value="Wrap"/>
+    </Style>
+    <Style x:Key="MutedText" TargetType="TextBlock">
+      <Setter Property="Foreground" Value="{StaticResource MutedBrush}"/>
+      <Setter Property="TextWrapping" Value="Wrap"/>
+      <Setter Property="LineHeight" Value="22"/>
+    </Style>
+    <Style x:Key="Card" TargetType="Border">
+      <Setter Property="Background" Value="{StaticResource PanelBrush}"/>
+      <Setter Property="BorderBrush" Value="{StaticResource BorderBrush}"/>
+      <Setter Property="BorderThickness" Value="1"/>
+      <Setter Property="CornerRadius" Value="5"/>
+      <Setter Property="Padding" Value="18"/>
+      <Setter Property="Margin" Value="0,0,0,14"/>
+    </Style>
+    <Style TargetType="Button">
+      <Setter Property="Background" Value="#283824"/>
+      <Setter Property="BorderBrush" Value="#536143"/>
+      <Setter Property="Foreground" Value="#D0D9BE"/>
+      <Setter Property="Padding" Value="15,10"/>
+      <Setter Property="Margin" Value="0,0,8,8"/>
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="HorizontalContentAlignment" Value="Center"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Button">
+            <Border x:Name="Chrome" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                    BorderThickness="1" CornerRadius="3" Padding="{TemplateBinding Padding}">
+              <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="Center"/>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Chrome" Property="BorderBrush" Value="#CAB67E"/><Setter TargetName="Chrome" Property="Opacity" Value="0.85"/></Trigger>
+              <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Chrome" Property="BorderBrush" Value="#F3DEA4"/></Trigger>
+              <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Chrome" Property="Opacity" Value="0.4"/></Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+    <Style x:Key="PrimaryButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+      <Setter Property="Background" Value="#B8A371"/>
+      <Setter Property="BorderBrush" Value="#D0BA80"/>
+      <Setter Property="Foreground" Value="#18251A"/>
+      <Setter Property="FontWeight" Value="SemiBold"/>
+    </Style>
+    <Style TargetType="ProgressBar">
+      <Setter Property="Background" Value="#31412B"/>
+      <Setter Property="Foreground" Value="#8CAB7C"/>
+      <Setter Property="Height" Value="6"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="ProgressBar">
+            <Grid x:Name="PART_Track" Background="{TemplateBinding Background}" ClipToBounds="True">
+              <Border x:Name="PART_Indicator" Background="{TemplateBinding Foreground}" HorizontalAlignment="Left" CornerRadius="2"/>
+            </Grid>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+    <Style TargetType="TextBox">
+      <Setter Property="Background" Value="#111D14"/>
+      <Setter Property="Foreground" Value="#E0DFC3"/>
+      <Setter Property="CaretBrush" Value="#D8C694"/>
+      <Setter Property="BorderBrush" Value="#697A50"/>
+      <Setter Property="Padding" Value="12,9"/>
+    </Style>
+    <Style TargetType="MenuItem">
+      <Setter Property="Foreground" Value="#DBDFC4"/>
+      <Setter Property="Background" Value="#243021"/>
+      <Setter Property="Padding" Value="12,6"/>
+    </Style>
+    <Style TargetType="ToolTip">
+      <Setter Property="Background" Value="#263422"/>
+      <Setter Property="Foreground" Value="#E0DFC3"/>
+      <Setter Property="BorderBrush" Value="#7E8960"/>
+    </Style>
+  </Application.Resources>
+</Application>

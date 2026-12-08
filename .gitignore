@@ -2,3 +2,4 @@
 **/obj/
 **/App_Data/
 .DS_Store
+artifacts/

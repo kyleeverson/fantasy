@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace Aetheria.Game;
 
 public sealed record Point(int X, int Y);
@@ -57,10 +59,15 @@ public sealed record GameAction(string Command, int Dx = 0, int Dy = 0, string T
 
 public sealed class GameState
 {
+    [JsonRequired]
     public int Version { get; set; } = 1;
+    [JsonRequired]
     public Hero Hero { get; set; } = new();
+    [JsonRequired]
     public string MapId { get; set; } = "world";
+    [JsonRequired]
     public int X { get; set; } = 47;
+    [JsonRequired]
     public int Y { get; set; } = 39;
     public int Turn { get; set; }
     public uint RandomState { get; set; } = 314159265;

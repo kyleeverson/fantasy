@@ -48,36 +48,7 @@ public sealed class GameEngine(World world)
         Reveal(s);
     }
 
-    public object View(GameState s)
-    {
-        var map = world.Maps[s.MapId];
-        var explored = s.Explored.GetValueOrDefault(s.MapId) ?? [];
-        var entities = map.Entities.Where(e => !s.Flags.Contains($"removed:{e.Id}")).ToArray();
-        return new
-        {
-            hero = s.Hero, s.X, s.Y, s.Turn, s.Day, s.Won,
-            map = new { map.Id, map.Name, map.Kind, map.Theme, map.Tiles, map.Width, map.Height, map.Floor, map.Realm,
-                entities = entities.Where(e => explored.Contains(e.Y * map.Width + e.X)) },
-            explored,
-            nearby = entities.Where(e => Distance(s, e) <= 1),
-            battle = s.Battle is null ? null : new { state = s.Battle, creature = Lore.Creature(s.Battle.CreatureId) },
-            s.Dialogue, messages = s.Messages.TakeLast(35), s.Journal,
-            virtues = Lore.Virtues,
-            realms = Lore.Realms.Select(r => new
-            {
-                r.Id, r.City, r.Dungeon, r.Virtue, r.X, r.Y, r.DungeonX, r.DungeonY, r.Biome,
-                seal = s.Flags.Contains($"seal:{r.Id}"), attuned = s.Flags.Contains($"attuned:{r.Id}"),
-                quest = s.Flags.Contains($"quest:{r.Id}"), visited = s.Flags.Contains($"visited:city-{r.Id}")
-            }),
-            spells = Lore.Spells, bestiary = Lore.Creatures,
-            objective = Objective(s),
-            seals = Lore.Realms.Count(r => s.Flags.Contains($"seal:{r.Id}")),
-            attuned = Lore.Realms.Count(r => s.Flags.Contains($"attuned:{r.Id}")),
-            worldMap = world.Maps["world"].Tiles
-        };
-    }
-
-    private static string Objective(GameState s)
+    public static string Objective(GameState s)
     {
         if (s.Won) return "The Reach remembers your light. Your story is now part of its own.";
         if (Lore.Realms.All(r => s.Flags.Contains($"attuned:{r.Id}")))
