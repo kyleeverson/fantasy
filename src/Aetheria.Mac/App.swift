@@ -122,6 +122,9 @@ func meterRow(_ title: NSTextField, _ value: NSTextField, _ bar: MeterBar) -> NS
     return row
 }
 
+let aetherColor = NSColor(hex: "#6FA8DC")
+let experienceColor = NSColor(hex: "#E5CC83")
+
 /// Green when healthy, amber when wounded, red when near defeat.
 func vitalityColor(_ hp: Int, _ maxHp: Int) -> NSColor {
     let ratio = Double(hp) / Double(max(maxHp, 1))
@@ -281,6 +284,12 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private let status = text("Loading journey...", size: 11, color: .secondaryLabelColor)
     private let vitalityValue = text("")
     private let vitalityBar = MeterBar(label: "Your vitality")
+    private let aetherValue = text("")
+    private let aetherBar = MeterBar(label: "Your aether")
+    private let experienceValue = text("")
+    private let experienceBar = MeterBar(label: "Experience toward next level")
+    private let combatAetherValue = text("")
+    private let combatAetherBar = MeterBar(label: "Your aether", height: 6)
     private var wanderer: NSStackView!
     private var combat: NSStackView!
     private let combatHero = text("", size: 14)
@@ -347,10 +356,15 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
         mapView.onKey = window.handleKey
         mapView.onTile = { [weak self] x, y in self?.selectTile(x, y) }
         let vitality = meterRow(text("Vitality"), vitalityValue, vitalityBar)
-        wanderer = stack([text("THE WANDERER", size: 11, color: .secondaryLabelColor), hero, vitality, statistics,
+        let aether = meterRow(text("Aether"), aetherValue, aetherBar)
+        let experience = meterRow(text("Experience"), experienceValue, experienceBar)
+        wanderer = stack([text("THE WANDERER", size: 11, color: .secondaryLabelColor), hero, vitality, aether, experience, statistics,
             ActionButton("Character") { [weak self] in self?.panel("character") }])
         combatLog.spacing = 6
         let heroMeter = meterRow(combatHero, combatHeroValue, combatHeroBar)
+        let combatAether = meterRow(text("Aether", size: 11, color: .secondaryLabelColor), combatAetherValue, combatAetherBar)
+        heroMeter.addArrangedSubview(combatAether)
+        combatAether.widthAnchor.constraint(equalTo: heroMeter.widthAnchor).isActive = true
         let foeMeter = meterRow(foe, foeValue, foeBar)
         combat = stack([text("IN BATTLE", size: 11, color: NSColor(hex: "#D6A28D")), heroMeter, foeMeter, foeDetail,
             text("BLOW BY BLOW", size: 11, color: .secondaryLabelColor), combatLog])
@@ -358,7 +372,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
         combat.isHidden = true
         let sidebar = stack([wanderer, combat, text("THE EIGHTFOLD PATH", size: 11, color: .secondaryLabelColor), virtues])
         sidebar.widthAnchor.constraint(equalToConstant: 190).isActive = true
-        for view in [wanderer!, combat!, vitality, heroMeter, foeMeter, foeDetail, combatLog] {
+        for view in [wanderer!, combat!, vitality, aether, experience, heroMeter, foeMeter, foeDetail, combatLog] {
             view.widthAnchor.constraint(equalTo: sidebar.widthAnchor).isActive = true
         }
         let sidebarScroll = scrolling(sidebar)
@@ -501,10 +515,12 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
         hero.stringValue = "\(h.name)\nLevel \(h.level) / \(state.won ? "Lightkeeper" : "Wayfarer")"
         vitalityValue.stringValue = "\(h.hp) / \(h.maxHp)"
         vitalityBar.update(value: h.hp, maxHp: h.maxHp, poisoned: h.poisoned)
+        aetherValue.stringValue = "\(h.mana) / \(h.maxMana)"
+        aetherBar.update(value: h.mana, maximum: h.maxMana, color: aetherColor)
+        experienceValue.stringValue = "\(h.xp) / \(h.level * 35)"
+        experienceBar.update(value: h.xp, maximum: h.level * 35, color: experienceColor, detail: " toward level \(h.level + 1)")
+        experienceBar.toolTip = "\(h.level * 35 - h.xp) experience until level \(h.level + 1)"
         statistics.stringValue = """
-        Aether   \(h.mana) / \(h.maxMana)
-        Experience  \(h.xp) / \(h.level * 35)
-
         \(h.gold) gold / \(h.food) rations
         Attack \(h.attack) / Defense \(h.defense)
         \(h.potions) draughts / \(h.ether) vials
@@ -556,6 +572,8 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
         combatHero.stringValue = h.name
         combatHeroValue.stringValue = "\(h.hp) / \(h.maxHp)"
         combatHeroBar.update(value: h.hp, maxHp: h.maxHp, poisoned: h.poisoned)
+        combatAetherValue.stringValue = "\(h.mana) / \(h.maxMana)"
+        combatAetherBar.update(value: h.mana, maximum: h.maxMana, color: aetherColor)
         let name = creature?.name ?? fight.creatureId
         foe.stringValue = (fight.boss ? "Guardian: " : "") + name
         foe.textColor = NSColor(hex: creature?.color ?? "#DCA0B3")
@@ -711,7 +729,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
         case "character":
             let h = state.hero
             notes.body.addArrangedSubview(text("Level \(h.level) / \(state.won ? "Lightkeeper" : "Wayfarer")", size: 22))
-            notes.body.addArrangedSubview(text("Vitality  \(h.hp) / \(h.maxHp)\n" + statistics.stringValue, size: 17))
+            notes.body.addArrangedSubview(text("Vitality  \(h.hp) / \(h.maxHp)\nAether  \(h.mana) / \(h.maxMana)\nExperience  \(h.xp) / \(h.level * 35)\n\n" + statistics.stringValue, size: 17))
             notes.body.addArrangedSubview(text("Weapon rank \(h.weapon)/3 / Armor rank \(h.armor)/3\nLeveling restores vitality and aether, adds 9 maximum health and 5 maximum aether, and improves attack and defense. City smiths upgrade weapons and armor."))
         default:
             for (heading, body) in [
@@ -895,8 +913,13 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
             window.contentView?.layoutSubtreeIfNeeded()
             guard mapView.bounds.width >= 200, mapView.bounds.height >= 240 else { failSmoke("Map layout collapsed") }
             guard let log = logScroll.documentView, log.frame.height > 0 else { failSmoke("Chronicle layout collapsed") }
-            guard !wanderer.isHidden, combat.isHidden, vitalityBar.value == state.hero.hp, vitalityBar.maximum == state.hero.maxHp,
-                  vitalityBar.bounds.width > 100 else { failSmoke("Vitality bar missing or wrong") }
+            let h = state.hero
+            guard !wanderer.isHidden, combat.isHidden, vitalityBar.value == h.hp, vitalityBar.maximum == h.maxHp,
+                  aetherBar.value == h.mana, aetherBar.maximum == h.maxMana, experienceBar.value == h.xp,
+                  experienceBar.maximum == h.level * 35,
+                  [vitalityBar, aetherBar, experienceBar].allSatisfy({ $0.bounds.width > 100 }) else {
+                failSmoke("Vitality, aether or experience bar missing or wrong")
+            }
             if let view = window.contentView { saveSmokeSnapshot(view) }
             do {
                 let exported = saveDirectory.appendingPathComponent("export.json")
@@ -913,7 +936,8 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
         case 7:
             window.contentView?.layoutSubtreeIfNeeded()
             guard state.battle != nil, wanderer.isHidden, !combat.isHidden, foeBar.value == 15, foeBar.maximum == 15,
-                  foeBar.bounds.width > 100, combatHeroBar.value == state.hero.hp, battleLog.isEmpty else {
+                  foeBar.bounds.width > 100, combatHeroBar.value == state.hero.hp, combatAetherBar.value == state.hero.mana,
+                  combatAetherBar.bounds.width > 100, battleLog.isEmpty else {
                 failSmoke("Battle panel did not replace the Wanderer section")
             }
             smokeStep = 8
@@ -933,12 +957,13 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
             smokeStep += 1
             act(GameAction(command: "attack"))
         case 9...30:
-            guard !wanderer.isHidden, combat.isHidden, battleLog.isEmpty else { failSmoke("Wanderer section did not return after battle") }
+            guard !wanderer.isHidden, combat.isHidden, battleLog.isEmpty, state.hero.xp > 0,
+                  experienceBar.value == state.hero.xp else { failSmoke("Wanderer section or experience did not update after battle") }
             engine?.stop()
             do {
                 if let directory = smokeDirectory { try FileManager.default.removeItem(at: directory) }
             } catch { failSmoke(error.localizedDescription) }
-            print("Native Mac smoke check passed: window, map, .NET content, movement, spell, new journey, export, import, virtue and vitality bars, and battle panel.")
+            print("Native Mac smoke check passed: window, map, .NET content, movement, spell, new journey, export, import, vitality, aether, experience and virtue bars, and battle panel.")
             NSApp.terminate(nil)
         default: failSmoke("Unknown smoke step")
         }
