@@ -55,7 +55,7 @@ struct Dialogue: Decodable {
     let choices: [Choice]
 }
 struct Choice: Decodable { let id, text: String }
-struct Message: Decodable { let text, tone: String }
+struct Message: Decodable, Equatable { let text, tone: String }
 struct JournalEntry: Decodable { let title, text: String; let day: Int }
 struct Entity: Decodable { let id, kind, name: String; let x, y: Int }
 

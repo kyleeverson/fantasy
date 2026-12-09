@@ -18,49 +18,114 @@ func stack(_ views: [NSView] = [], horizontal: Bool = false) -> NSStackView {
     return result
 }
 
-final class VirtueProgressBar: NSView {
-    static let maximum = 100
-    static let awakening = 60
-    let virtueName: String
-    let value: Int
-    let color: NSColor
-    let awakened: Bool
+/// A rounded horizontal meter for virtues and vitality, with an optional threshold tick.
+class MeterBar: NSView {
+    let label: String
+    private(set) var value = 0
+    private(set) var maximum = 1
+    private(set) var color: NSColor = .systemGreen
+    var marker: Int?
+    var dimmed = false
 
-    init(name: String, value: Int, color: NSColor, awakened: Bool, height: CGFloat = 8) {
-        virtueName = name
-        self.value = min(max(value, 0), Self.maximum)
-        self.color = color
-        self.awakened = awakened
+    init(label: String, height: CGFloat = 8) {
+        self.label = label
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
         heightAnchor.constraint(equalToConstant: height).isActive = true
         setContentHuggingPriority(.defaultLow, for: .horizontal)
         setAccessibilityElement(true)
         setAccessibilityRole(.progressIndicator)
-        setAccessibilityLabel("\(name) virtue")
-        setAccessibilityValue("\(self.value) of \(Self.maximum)\(awakened ? ", awakened" : "")")
-        toolTip = "\(name): \(self.value) / \(Self.maximum). Meditate at \(Self.awakening) with the seal to awaken."
+        setAccessibilityLabel(label)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    func update(value: Int, maximum: Int, color: NSColor, detail: String = "") {
+        self.maximum = max(maximum, 1)
+        self.value = min(max(value, 0), self.maximum)
+        self.color = color
+        setAccessibilityValue("\(self.value) of \(self.maximum)\(detail)")
+        setAccessibilityMinValue(0)
+        setAccessibilityMaxValue(self.maximum)
+        needsDisplay = true
+    }
 
     override func draw(_ dirtyRect: NSRect) {
         let radius = bounds.height / 2
         NSColor(hex: "#0F1A13").setFill()
         NSBezierPath(roundedRect: bounds, xRadius: radius, yRadius: radius).fill()
-        let fill = NSRect(x: 0, y: 0, width: bounds.width * CGFloat(value) / CGFloat(Self.maximum), height: bounds.height)
+        let fill = NSRect(x: 0, y: 0, width: bounds.width * CGFloat(value) / CGFloat(maximum), height: bounds.height)
         if fill.width > 0 {
-            (awakened ? color : color.withAlphaComponent(0.7)).setFill()
+            (dimmed ? color.withAlphaComponent(0.7) : color).setFill()
             NSBezierPath(roundedRect: fill, xRadius: radius, yRadius: radius).fill()
         }
-        let markerX = (bounds.width * CGFloat(Self.awakening) / CGFloat(Self.maximum)).rounded()
-        NSColor(hex: "#E8DDB5").withAlphaComponent(0.75).setFill()
-        NSRect(x: markerX, y: 0, width: 1, height: bounds.height).fill()
+        if let marker = marker {
+            let markerX = (bounds.width * CGFloat(marker) / CGFloat(maximum)).rounded()
+            NSColor(hex: "#E8DDB5").withAlphaComponent(0.75).setFill()
+            NSRect(x: markerX, y: 0, width: 1, height: bounds.height).fill()
+        }
         NSColor(hex: "#3B5142").setStroke()
         let border = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: radius, yRadius: radius)
         border.lineWidth = 1
         border.stroke()
     }
+}
+
+final class VirtueProgressBar: MeterBar {
+    static let maximum = 100
+    static let awakening = 60
+    let virtueName: String
+
+    init(name: String, value: Int, color: NSColor, awakened: Bool, height: CGFloat = 8) {
+        virtueName = name
+        super.init(label: "\(name) virtue", height: height)
+        marker = Self.awakening
+        dimmed = !awakened
+        update(value: value, maximum: Self.maximum, color: color, detail: awakened ? ", awakened" : "")
+        toolTip = "\(name): \(self.value) / \(Self.maximum). Meditate at \(Self.awakening) with the seal to awaken."
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+}
+
+extension MeterBar {
+    func update(value hp: Int, maxHp: Int, poisoned: Bool) {
+        update(value: hp, maximum: maxHp, color: poisoned ? NSColor(hex: "#9CC25A") : vitalityColor(hp, maxHp),
+               detail: poisoned ? ", poisoned" : "")
+    }
+}
+
+func toneColor(_ tone: String) -> NSColor {
+    NSColor(hex: ["danger": "#D6A28D", "warning": "#D4B77D", "good": "#A7C6A0", "loot": "#D0BD83", "muted": "#8A9F7B"][tone] ?? "#BDCAA9")
+}
+
+/// Messages the engine added this turn. The engine keeps only the newest 60, so older ones may have dropped off the front.
+func appendedMessages(from old: [Message], to new: [Message]) -> [Message] {
+    for dropped in 0..<old.count {
+        let kept = old.dropFirst(dropped)
+        if kept.count <= new.count, zip(kept, new).allSatisfy({ $0 == $1 }) { return Array(new.dropFirst(kept.count)) }
+    }
+    return Array(new.suffix(4))
+}
+
+func meterRow(_ title: NSTextField, _ value: NSTextField, _ bar: MeterBar) -> NSStackView {
+    title.setContentHuggingPriority(.init(1), for: .horizontal)
+    value.alignment = .right
+    value.textColor = .secondaryLabelColor
+    value.setContentHuggingPriority(.required, for: .horizontal)
+    value.setContentCompressionResistancePriority(.required, for: .horizontal)
+    let labels = stack([title, value], horizontal: true)
+    let row = stack([labels, bar])
+    row.spacing = 4
+    labels.widthAnchor.constraint(equalTo: row.widthAnchor).isActive = true
+    bar.widthAnchor.constraint(equalTo: row.widthAnchor).isActive = true
+    return row
+}
+
+/// Green when healthy, amber when wounded, red when near defeat.
+func vitalityColor(_ hp: Int, _ maxHp: Int) -> NSColor {
+    let ratio = Double(hp) / Double(max(maxHp, 1))
+    return NSColor(hex: ratio > 0.5 ? "#7FB069" : ratio > 0.25 ? "#D4B77D" : "#D6735F")
 }
 
 func virtueRow(name: String, value: Int, color: NSColor, awakened: Bool, size: CGFloat = 12, barHeight: CGFloat = 8, compact: Bool = false) -> (NSStackView, VirtueProgressBar) {
@@ -214,7 +279,20 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private let statistics = text("")
     private let objective = text("")
     private let status = text("Loading journey...", size: 11, color: .secondaryLabelColor)
-    private let battle = text("", size: 15, color: NSColor(hex: "#DCA0B3"))
+    private let vitalityValue = text("")
+    private let vitalityBar = MeterBar(label: "Your vitality")
+    private var wanderer: NSStackView!
+    private var combat: NSStackView!
+    private let combatHero = text("", size: 14)
+    private let combatHeroValue = text("")
+    private let combatHeroBar = MeterBar(label: "Your vitality", height: 10)
+    private let foe = text("", size: 14, color: NSColor(hex: "#DCA0B3"))
+    private let foeValue = text("")
+    private let foeBar = MeterBar(label: "Enemy vitality", height: 10)
+    private let foeDetail = text("", size: 11, color: .secondaryLabelColor)
+    private let combatLog = stack()
+    private var battleLog: [(message: Message, latest: Bool)] = []
+    private var previousMessages: [Message] = []
     private let virtues = stack()
     private var virtueBars: [VirtueProgressBar] = []
     private let messages = stack()
@@ -268,17 +346,28 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
         window.handleKey = { [weak self] in self?.key($0) ?? false }
         mapView.onKey = window.handleKey
         mapView.onTile = { [weak self] x, y in self?.selectTile(x, y) }
-        let sidebar = stack([text("THE WANDERER", size: 11, color: .secondaryLabelColor), hero, statistics,
-            ActionButton("Character") { [weak self] in self?.panel("character") },
-            text("THE EIGHTFOLD PATH", size: 11, color: .secondaryLabelColor), virtues])
+        let vitality = meterRow(text("Vitality"), vitalityValue, vitalityBar)
+        wanderer = stack([text("THE WANDERER", size: 11, color: .secondaryLabelColor), hero, vitality, statistics,
+            ActionButton("Character") { [weak self] in self?.panel("character") }])
+        combatLog.spacing = 6
+        let heroMeter = meterRow(combatHero, combatHeroValue, combatHeroBar)
+        let foeMeter = meterRow(foe, foeValue, foeBar)
+        combat = stack([text("IN BATTLE", size: 11, color: NSColor(hex: "#D6A28D")), heroMeter, foeMeter, foeDetail,
+            text("BLOW BY BLOW", size: 11, color: .secondaryLabelColor), combatLog])
+        combat.spacing = 12
+        combat.isHidden = true
+        let sidebar = stack([wanderer, combat, text("THE EIGHTFOLD PATH", size: 11, color: .secondaryLabelColor), virtues])
         sidebar.widthAnchor.constraint(equalToConstant: 190).isActive = true
+        for view in [wanderer!, combat!, vitality, heroMeter, foeMeter, foeDetail, combatLog] {
+            view.widthAnchor.constraint(equalTo: sidebar.widthAnchor).isActive = true
+        }
         let sidebarScroll = scrolling(sidebar)
         sidebarScroll.widthAnchor.constraint(equalToConstant: 206).isActive = true
         logScroll = scrolling(messages)
         let log = stack([text("THE CHRONICLE", size: 11, color: .secondaryLabelColor), logScroll!])
         log.widthAnchor.constraint(equalToConstant: 235).isActive = true
         logScroll.widthAnchor.constraint(equalTo: log.widthAnchor).isActive = true
-        let center = stack([location, coordinates, mapView, battle])
+        let center = stack([location, coordinates, mapView])
         mapView.translatesAutoresizingMaskIntoConstraints = false
         mapView.widthAnchor.constraint(equalTo: center.widthAnchor).isActive = true
         mapView.heightAnchor.constraint(greaterThanOrEqualToConstant: 240).isActive = true
@@ -387,7 +476,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
                     map = response.map
                     if let content = response.catalog { catalog = content }
                     blocked = false
-                    refresh(objective: response.objective ?? "")
+                    refresh(objective: response.objective ?? "", continuing: command.operation == "action")
                     status.stringValue = command.operation == "export" ? "Journey exported." : "Journey saved on this Mac."
                     if smoke { advanceSmoke() }
                     else { resolveDialogue() }
@@ -406,12 +495,13 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
         request(Request(operation: "action", action: action))
     }
 
-    private func refresh(objective value: String) {
+    private func refresh(objective value: String, continuing: Bool = false) {
         guard let state = state, let map = map, let catalog = catalog else { return }
         let h = state.hero
         hero.stringValue = "\(h.name)\nLevel \(h.level) / \(state.won ? "Lightkeeper" : "Wayfarer")"
+        vitalityValue.stringValue = "\(h.hp) / \(h.maxHp)"
+        vitalityBar.update(value: h.hp, maxHp: h.maxHp, poisoned: h.poisoned)
         statistics.stringValue = """
-        Vitality  \(h.hp) / \(h.maxHp)
         Aether   \(h.mana) / \(h.maxMana)
         Experience  \(h.xp) / \(h.level * 35)
 
@@ -439,15 +529,11 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
         messages.arrangedSubviews.forEach { messages.removeArrangedSubview($0); $0.removeFromSuperview() }
         // Most recent messages appear first, so no scrolling is needed after a turn.
         for message in state.messages.suffix(35).reversed() {
-            let color = ["danger": "#D6A28D", "warning": "#D4B77D", "good": "#A7C6A0", "loot": "#D0BD83", "muted": "#8A9F7B"][message.tone] ?? "#BDCAA9"
-            let label = text(message.text, size: 12, color: NSColor(hex: color))
+            let label = text(message.text, size: 12, color: toneColor(message.tone))
             messages.addArrangedSubview(label)
             label.widthAnchor.constraint(equalTo: messages.widthAnchor).isActive = true
         }
-        if let fight = state.battle, let creature = catalog.creatures.first(where: { $0.id == fight.creatureId }) {
-            battle.stringValue = "\(fight.boss ? "GUARDIAN / " : "")\(creature.name): \(fight.hp)/\(fight.maxHp) HP\nWeak to \(creature.weakness) / Ward \(fight.ward) / Chilled \(fight.chilled)"
-        } else { battle.stringValue = "" }
-        battle.isHidden = state.battle == nil
+        refreshBattle(state, catalog, continuing: continuing)
         primary.attributedTitle = NSAttributedString(string: state.battle == nil ? "Interact [E]" : "Strike [Space]",
             attributes: [.foregroundColor: NSColor(hex: "#E5CC83")])
         secondary.attributedTitle = NSAttributedString(string: state.battle == nil ? "Camp [R]" : "Guard [G]",
@@ -456,6 +542,45 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
         mapView.state = state; mapView.map = map; mapView.needsDisplay = true
         mapView.setAccessibilityLabel("\(map.name), position \(state.x), \(state.y). Move with arrow keys or WASD; E to interact.")
         window.makeFirstResponder(mapView)
+    }
+
+    private func refreshBattle(_ state: GameState, _ catalog: Catalog, continuing: Bool) {
+        let added = continuing ? appendedMessages(from: previousMessages, to: state.messages) : []
+        previousMessages = state.messages
+        let fight = state.battle
+        let creature = fight.flatMap { fight in catalog.creatures.first { $0.id == fight.creatureId } }
+        wanderer.isHidden = fight != nil
+        combat.isHidden = fight == nil
+        guard let fight = fight else { battleLog.removeAll(); return }
+        let h = state.hero
+        combatHero.stringValue = h.name
+        combatHeroValue.stringValue = "\(h.hp) / \(h.maxHp)"
+        combatHeroBar.update(value: h.hp, maxHp: h.maxHp, poisoned: h.poisoned)
+        let name = creature?.name ?? fight.creatureId
+        foe.stringValue = (fight.boss ? "Guardian: " : "") + name
+        foe.textColor = NSColor(hex: creature?.color ?? "#DCA0B3")
+        foeValue.stringValue = "\(fight.hp) / \(fight.maxHp)"
+        foeBar.setAccessibilityLabel("\(name) vitality")
+        foeBar.update(value: fight.hp, maximum: fight.maxHp, color: vitalityColor(fight.hp, fight.maxHp))
+        var detail = ["Weak to \(creature?.weakness ?? "nothing")"]
+        if fight.ward > 0 { detail.append("Ward \(fight.ward)") }
+        if fight.chilled > 0 { detail.append("Chilled \(fight.chilled)") }
+        if h.poisoned { detail.append("You are poisoned") }
+        foeDetail.stringValue = detail.joined(separator: " / ")
+        if !added.isEmpty {
+            battleLog = battleLog.map { ($0.message, false) } + added.map { ($0, true) }
+            battleLog = Array(battleLog.suffix(8))
+        }
+        combatLog.arrangedSubviews.forEach { combatLog.removeArrangedSubview($0); $0.removeFromSuperview() }
+        if battleLog.isEmpty {
+            combatLog.addArrangedSubview(text("Choose Strike, Guard, a spell, or Retreat.", size: 12, color: .secondaryLabelColor))
+        }
+        // Newest blows first; earlier rounds fade so the latest exchange stands out.
+        for entry in battleLog.reversed() {
+            let label = text(entry.message.text, size: 12, color: toneColor(entry.message.tone).withAlphaComponent(entry.latest ? 1 : 0.55))
+            combatLog.addArrangedSubview(label)
+            label.widthAnchor.constraint(equalTo: combatLog.widthAnchor).isActive = true
+        }
     }
 
     private func resolveDialogue() {
@@ -586,7 +711,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
         case "character":
             let h = state.hero
             notes.body.addArrangedSubview(text("Level \(h.level) / \(state.won ? "Lightkeeper" : "Wayfarer")", size: 22))
-            notes.body.addArrangedSubview(text(statistics.stringValue, size: 17))
+            notes.body.addArrangedSubview(text("Vitality  \(h.hp) / \(h.maxHp)\n" + statistics.stringValue, size: 17))
             notes.body.addArrangedSubview(text("Weapon rank \(h.weapon)/3 / Armor rank \(h.armor)/3\nLeveling restores vitality and aether, adds 9 maximum health and 5 maximum aether, and improves attack and defense. City smiths upgrade weapons and armor."))
         default:
             for (heading, body) in [
@@ -770,12 +895,50 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
             window.contentView?.layoutSubtreeIfNeeded()
             guard mapView.bounds.width >= 200, mapView.bounds.height >= 240 else { failSmoke("Map layout collapsed") }
             guard let log = logScroll.documentView, log.frame.height > 0 else { failSmoke("Chronicle layout collapsed") }
+            guard !wanderer.isHidden, combat.isHidden, vitalityBar.value == state.hero.hp, vitalityBar.maximum == state.hero.maxHp,
+                  vitalityBar.bounds.width > 100 else { failSmoke("Vitality bar missing or wrong") }
             if let view = window.contentView { saveSmokeSnapshot(view) }
+            do {
+                let exported = saveDirectory.appendingPathComponent("export.json")
+                guard var journey = try JSONSerialization.jsonObject(with: Data(contentsOf: exported)) as? [String: Any] else {
+                    failSmoke("Exported journey is not a JSON object")
+                }
+                journey["battle"] = ["creatureId": "rat", "entityId": "", "hp": 15, "maxHp": 15, "round": 0,
+                                     "ward": 0, "chilled": 0, "boss": false] as [String: Any]
+                let fixture = saveDirectory.appendingPathComponent("battle.json")
+                try JSONSerialization.data(withJSONObject: journey).write(to: fixture)
+                smokeStep = 7
+                request(Request(operation: "import", path: fixture.path))
+            } catch { failSmoke(error.localizedDescription) }
+        case 7:
+            window.contentView?.layoutSubtreeIfNeeded()
+            guard state.battle != nil, wanderer.isHidden, !combat.isHidden, foeBar.value == 15, foeBar.maximum == 15,
+                  foeBar.bounds.width > 100, combatHeroBar.value == state.hero.hp, battleLog.isEmpty else {
+                failSmoke("Battle panel did not replace the Wanderer section")
+            }
+            smokeStep = 8
+            act(GameAction(command: "guard"))
+        case 8:
+            window.contentView?.layoutSubtreeIfNeeded()
+            guard state.battle != nil, !battleLog.isEmpty, battleLog.allSatisfy({ $0.latest }),
+                  combatHeroBar.value == state.hero.hp, combatLog.arrangedSubviews.count == battleLog.count else {
+                failSmoke("Blow-by-blow log did not record the guard round: \(battleLog.map { $0.message.text })")
+            }
+            if let view = window.contentView { saveSmokeSnapshot(view, suffix: "-battle") }
+            smokeStep = 9
+            act(GameAction(command: "attack"))
+        case 9...30 where state.battle != nil:
+            guard battleLog.contains(where: { !$0.latest }) || battleLog.count == 8,
+                  foeBar.value == state.battle?.hp else { failSmoke("Battle log or enemy bar did not advance") }
+            smokeStep += 1
+            act(GameAction(command: "attack"))
+        case 9...30:
+            guard !wanderer.isHidden, combat.isHidden, battleLog.isEmpty else { failSmoke("Wanderer section did not return after battle") }
             engine?.stop()
             do {
                 if let directory = smokeDirectory { try FileManager.default.removeItem(at: directory) }
             } catch { failSmoke(error.localizedDescription) }
-            print("Native Mac smoke check passed: window, map, .NET content, movement, spell, new journey, export and import.")
+            print("Native Mac smoke check passed: window, map, .NET content, movement, spell, new journey, export, import, virtue and vitality bars, and battle panel.")
             NSApp.terminate(nil)
         default: failSmoke("Unknown smoke step")
         }
