@@ -18,6 +18,76 @@ func stack(_ views: [NSView] = [], horizontal: Bool = false) -> NSStackView {
     return result
 }
 
+final class VirtueProgressBar: NSView {
+    static let maximum = 100
+    static let awakening = 60
+    let virtueName: String
+    let value: Int
+    let color: NSColor
+    let awakened: Bool
+
+    init(name: String, value: Int, color: NSColor, awakened: Bool, height: CGFloat = 8) {
+        virtueName = name
+        self.value = min(max(value, 0), Self.maximum)
+        self.color = color
+        self.awakened = awakened
+        super.init(frame: .zero)
+        translatesAutoresizingMaskIntoConstraints = false
+        heightAnchor.constraint(equalToConstant: height).isActive = true
+        setContentHuggingPriority(.defaultLow, for: .horizontal)
+        setAccessibilityElement(true)
+        setAccessibilityRole(.progressIndicator)
+        setAccessibilityLabel("\(name) virtue")
+        setAccessibilityValue("\(self.value) of \(Self.maximum)\(awakened ? ", awakened" : "")")
+        toolTip = "\(name): \(self.value) / \(Self.maximum). Meditate at \(Self.awakening) with the seal to awaken."
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let radius = bounds.height / 2
+        NSColor(hex: "#0F1A13").setFill()
+        NSBezierPath(roundedRect: bounds, xRadius: radius, yRadius: radius).fill()
+        let fill = NSRect(x: 0, y: 0, width: bounds.width * CGFloat(value) / CGFloat(Self.maximum), height: bounds.height)
+        if fill.width > 0 {
+            (awakened ? color : color.withAlphaComponent(0.7)).setFill()
+            NSBezierPath(roundedRect: fill, xRadius: radius, yRadius: radius).fill()
+        }
+        let markerX = (bounds.width * CGFloat(Self.awakening) / CGFloat(Self.maximum)).rounded()
+        NSColor(hex: "#E8DDB5").withAlphaComponent(0.75).setFill()
+        NSRect(x: markerX, y: 0, width: 1, height: bounds.height).fill()
+        NSColor(hex: "#3B5142").setStroke()
+        let border = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: radius, yRadius: radius)
+        border.lineWidth = 1
+        border.stroke()
+    }
+}
+
+func virtueRow(name: String, value: Int, color: NSColor, awakened: Bool, size: CGFloat = 12, barHeight: CGFloat = 8, compact: Bool = false) -> (NSStackView, VirtueProgressBar) {
+    let title = text(name + (awakened ? " ✦" : ""), size: size, color: color)
+    title.setContentHuggingPriority(.init(1), for: .horizontal)
+    let score = text("\(value) / \(VirtueProgressBar.maximum)", size: size, color: .secondaryLabelColor)
+    score.alignment = .right
+    score.setContentHuggingPriority(.required, for: .horizontal)
+    score.setContentCompressionResistancePriority(.required, for: .horizontal)
+    let bar = VirtueProgressBar(name: name, value: value, color: color, awakened: awakened, height: barHeight)
+    if compact {
+        title.setContentCompressionResistancePriority(.required, for: .horizontal)
+        let row = stack([title, bar, score], horizontal: true)
+        row.spacing = 6
+        title.widthAnchor.constraint(equalToConstant: 72).isActive = true
+        score.widthAnchor.constraint(equalToConstant: 22).isActive = true
+        score.stringValue = "\(value)"
+        return (row, bar)
+    }
+    let labels = stack([title, score], horizontal: true)
+    let row = stack([labels, bar])
+    row.spacing = 4
+    labels.widthAnchor.constraint(equalTo: row.widthAnchor).isActive = true
+    bar.widthAnchor.constraint(equalTo: row.widthAnchor).isActive = true
+    return (row, bar)
+}
+
 final class FlippedDocument: NSView {
     override var isFlipped: Bool { true }
 }
@@ -146,6 +216,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private let status = text("Loading journey...", size: 11, color: .secondaryLabelColor)
     private let battle = text("", size: 15, color: NSColor(hex: "#DCA0B3"))
     private let virtues = stack()
+    private var virtueBars: [VirtueProgressBar] = []
     private let messages = stack()
     private var logScroll: NSScrollView!
     private var primary: ActionButton!
@@ -356,9 +427,14 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
         coordinates.stringValue = "Day \(state.day) / [\(state.x), \(state.y)] / " + (nearby.map { "\($0.name) - E to interact" } ?? map.kind.capitalized)
         objective.stringValue = value
         virtues.arrangedSubviews.forEach { virtues.removeArrangedSubview($0); $0.removeFromSuperview() }
+        virtueBars.removeAll()
         for virtue in catalog.virtues {
-            let score = h.virtues[virtue.id] ?? 0
-            virtues.addArrangedSubview(text("\(virtue.name)    \(score) / 100", size: 12, color: NSColor(hex: virtue.color)))
+            let realm = catalog.realms.first { $0.virtue == virtue.id }
+            let awakened = realm.map { state.flags.contains("attuned:\($0.id)") } ?? false
+            let (row, bar) = virtueRow(name: virtue.name, value: h.virtues[virtue.id] ?? 0, color: NSColor(hex: virtue.color), awakened: awakened, compact: true)
+            virtues.addArrangedSubview(row)
+            row.widthAnchor.constraint(equalTo: virtues.widthAnchor).isActive = true
+            virtueBars.append(bar)
         }
         messages.arrangedSubviews.forEach { messages.removeArrangedSubview($0); $0.removeFromSuperview() }
         // Most recent messages appear first, so no scrolling is needed after a turn.
@@ -497,7 +573,10 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
             notes.body.addArrangedSubview(text("Begin at 15. An elder's deeper lesson gives +25; the guardian's seal gives +20. At 60 virtue, meditate with the seal at its city's shrine. Eight awakened virtues open the First Light at [47, 30]. Shrine offerings cost 15 gold for +5 virtue; mastery at 100 is optional."))
             for realm in catalog.realms {
                 guard let virtue = catalog.virtues.first(where: { $0.id == realm.virtue }) else { continue }
-                notes.body.addArrangedSubview(text("\(virtue.name) / \(state.hero.virtues[virtue.id] ?? 0)/100", size: 20, color: NSColor(hex: virtue.color)))
+                let (row, _) = virtueRow(name: virtue.name, value: state.hero.virtues[virtue.id] ?? 0, color: NSColor(hex: virtue.color),
+                                         awakened: state.flags.contains("attuned:\(realm.id)"), size: 20, barHeight: 12)
+                notes.body.addArrangedSubview(row)
+                row.widthAnchor.constraint(equalTo: notes.body.widthAnchor).isActive = true
                 notes.body.addArrangedSubview(text(virtue.principle))
                 let lesson = state.flags.contains("quest:\(realm.id)") ? "Learned" : "Awaiting"
                 let seal = state.flags.contains("seal:\(realm.id)") ? "Recovered" : "Awaiting"
@@ -528,7 +607,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 if notes.body.frame.width < 200 || notes.body.frame.height <= 0 {
                     self.failSmoke("Field notes layout collapsed: \(name)")
                 }
-                if name == "help" || name == "atlas" { self.saveSmokeSnapshot(notes.contentView!, suffix: "-\(name)") }
+                if ["help", "atlas", "path"].contains(name) { self.saveSmokeSnapshot(notes.contentView!, suffix: "-\(name)") }
                 self.smokePanels.insert(name)
                 notes.finish()
             }
@@ -629,7 +708,21 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
             view.effectiveAppearance.performAsCurrentDrawingAppearance {
                 view.cacheDisplay(in: view.bounds, to: bitmap)
             }
-            guard let png = bitmap.representation(using: .png, properties: [:]) else { failSmoke("Cannot encode native snapshot") }
+            // Field windows draw on the window background, which cacheDisplay leaves transparent.
+            guard let composite = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: bitmap.pixelsWide, pixelsHigh: bitmap.pixelsHigh,
+                                                   bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                                                   colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0),
+                  let context = NSGraphicsContext(bitmapImageRep: composite) else { failSmoke("Cannot compose native snapshot") }
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = context
+            let rect = NSRect(x: 0, y: 0, width: bitmap.pixelsWide, height: bitmap.pixelsHigh)
+            view.effectiveAppearance.performAsCurrentDrawingAppearance {
+                (view.window?.backgroundColor ?? NSColor(hex: "#18271E")).setFill()
+                rect.fill()
+            }
+            bitmap.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: false, hints: nil)
+            NSGraphicsContext.restoreGraphicsState()
+            guard let png = composite.representation(using: .png, properties: [:]) else { failSmoke("Cannot encode native snapshot") }
             try png.write(to: url)
         } catch { failSmoke(error.localizedDescription) }
     }
@@ -663,6 +756,10 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
             request(Request(operation: "import", path: saveDirectory.appendingPathComponent("export.json").path))
         case 6:
             guard state.mapId == "city-hearth", state.y == 21, state.hero.mana == 20 else { failSmoke("Import did not restore exported journey") }
+            window.contentView?.layoutSubtreeIfNeeded()
+            guard virtueBars.count == 8, zip(virtueBars, catalog.virtues).allSatisfy({ $0.value == (state.hero.virtues[$1.id] ?? 0) && $0.bounds.width > 40 }) else {
+                failSmoke("Virtue progress bars missing, wrong or collapsed: \(virtueBars.map { "\($0.virtueName)=\($0.value)@\(Int($0.bounds.width))" })")
+            }
             for name in ["spells", "atlas", "journal", "bestiary", "path", "character", "help"] { panel(name) }
             guard smokePanels.count == 7 else { failSmoke("Not every field guide opened: \(smokePanels.sorted())") }
             let originalFrame = window.frame
