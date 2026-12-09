@@ -306,6 +306,9 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var virtueBars: [VirtueProgressBar] = []
     private let messages = stack()
     private var logScroll: NSScrollView!
+    private var chronicle: NSStackView!
+    private var chronicleButton: ActionButton!
+    private var chronicleMenuItem: NSMenuItem!
     private var primary: ActionButton!
     private var secondary: ActionButton!
     private var retreat: ActionButton!
@@ -378,20 +381,20 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let sidebarScroll = scrolling(sidebar)
         sidebarScroll.widthAnchor.constraint(equalToConstant: 206).isActive = true
         logScroll = scrolling(messages)
-        let log = stack([text("THE CHRONICLE", size: 11, color: .secondaryLabelColor), logScroll!])
-        log.widthAnchor.constraint(equalToConstant: 235).isActive = true
-        logScroll.widthAnchor.constraint(equalTo: log.widthAnchor).isActive = true
+        chronicle = stack([text("THE CHRONICLE", size: 11, color: .secondaryLabelColor), logScroll!])
+        chronicle.widthAnchor.constraint(equalToConstant: 235).isActive = true
+        logScroll.widthAnchor.constraint(equalTo: chronicle.widthAnchor).isActive = true
         let center = stack([location, coordinates, mapView])
         mapView.translatesAutoresizingMaskIntoConstraints = false
         mapView.widthAnchor.constraint(equalTo: center.widthAnchor).isActive = true
         mapView.heightAnchor.constraint(greaterThanOrEqualToConstant: 240).isActive = true
-        let columns = stack([sidebarScroll, center, log], horizontal: true)
+        let columns = stack([sidebarScroll, center, chronicle], horizontal: true)
         columns.alignment = .top
         columns.distribution = .fill
-        for column in [sidebarScroll, center, log] {
+        for column in [sidebarScroll, center, chronicle!] {
             column.heightAnchor.constraint(equalTo: columns.heightAnchor).isActive = true
         }
-        logScroll.bottomAnchor.constraint(equalTo: log.bottomAnchor).isActive = true
+        logScroll.bottomAnchor.constraint(equalTo: chronicle.bottomAnchor).isActive = true
         primary = ActionButton("Interact [E]") { [weak self] in
             guard let self = self else { return }
             self.act(GameAction(command: self.state?.battle == nil ? "interact" : "attack"))
@@ -401,6 +404,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
             self.act(GameAction(command: self.state?.battle == nil ? "camp" : "guard"))
         }
         retreat = ActionButton("Retreat [F]") { [weak self] in self?.act(GameAction(command: "flee")) }
+        chronicleButton = ActionButton("Hide Chronicle") { [weak self] in self?.toggleChronicle() }
         let actions = stack([primary!, secondary!, retreat!,
             ActionButton("Spells [C]") { [weak self] in self?.panel("spells") },
             ActionButton("Draught [1]") { [weak self] in self?.act(GameAction(command: "potion", target: "health")) },
@@ -412,7 +416,8 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
             ActionButton("East") { [weak self] in self?.act(GameAction(command: "move", dx: 1)) },
             ActionButton("Atlas [M]") { [weak self] in self?.panel("atlas") },
             ActionButton("Journal [J]") { [weak self] in self?.panel("journal") },
-            ActionButton("Virtues [V]") { [weak self] in self?.panel("path") }], horizontal: true)
+            ActionButton("Virtues [V]") { [weak self] in self?.panel("path") },
+            chronicleButton!], horizontal: true)
         let root = BackgroundStack(views: [
             columns, actions, directions, objective, status
         ])
@@ -427,6 +432,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
         center.setContentHuggingPriority(.defaultLow, for: .horizontal)
         mapView.setContentHuggingPriority(.defaultLow, for: .vertical)
         columns.setContentHuggingPriority(.defaultLow, for: .vertical)
+        setChronicleVisible(smoke || !UserDefaults.standard.bool(forKey: "chronicleHidden"), persist: false)
     }
 
     private func buildMenu() {
@@ -468,11 +474,28 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
             let entry = NSMenuItem(title: name, action: #selector(openField(_:)), keyEquivalent: "")
             entry.representedObject = name.lowercased(); entry.target = self; view.addItem(entry)
         }
+        let display = submenu("View")
+        chronicleMenuItem = NSMenuItem(title: "Show Chronicle", action: #selector(toggleChronicle), keyEquivalent: "l")
+        chronicleMenuItem.target = self
+        chronicleMenuItem.state = chronicle.isHidden ? .off : .on
+        display.addItem(chronicleMenuItem)
         let windows = submenu("Window")
         windows.addItem(NSMenuItem(title: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m"))
         windows.addItem(NSMenuItem(title: "Zoom", action: #selector(NSWindow.performZoom(_:)), keyEquivalent: ""))
         NSApp.windowsMenu = windows
         NSApp.mainMenu = main
+    }
+
+    private func setChronicleVisible(_ visible: Bool, persist: Bool = true) {
+        chronicle.isHidden = !visible
+        chronicleButton.attributedTitle = NSAttributedString(string: visible ? "Hide Chronicle" : "Show Chronicle",
+                                                             attributes: [.foregroundColor: NSColor(hex: "#E5CC83")])
+        chronicleMenuItem?.state = visible ? .on : .off
+        if persist && !smoke { UserDefaults.standard.set(!visible, forKey: "chronicleHidden") }
+    }
+
+    @objc private func toggleChronicle() {
+        setChronicleVisible(chronicle.isHidden)
     }
 
     private func request(_ command: Request) {
@@ -945,6 +968,13 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
             window.contentView?.layoutSubtreeIfNeeded()
             guard mapView.bounds.width >= 200, mapView.bounds.height >= 240 else { failSmoke("Map layout collapsed") }
             guard let log = logScroll.documentView, log.frame.height > 0 else { failSmoke("Chronicle layout collapsed") }
+            let shownWidth = mapView.bounds.width
+            toggleChronicle()
+            window.contentView?.layoutSubtreeIfNeeded()
+            guard chronicle.isHidden, chronicleMenuItem.state == .off,
+                  chronicleButton.attributedTitle.string == "Show Chronicle", mapView.bounds.width > shownWidth + 100 else {
+                failSmoke("Hiding the Chronicle did not free map space")
+            }
             let h = state.hero
             guard !wanderer.isHidden, combat.isHidden, vitalityBar.value == h.hp, vitalityBar.maximum == h.maxHp,
                   aetherBar.value == h.mana, aetherBar.maximum == h.maxMana, experienceBar.value == h.xp,
@@ -980,6 +1010,12 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
                   combatHeroBar.value == state.hero.hp, combatLog.arrangedSubviews.count == battleLog.count else {
                 failSmoke("Blow-by-blow log did not record the guard round: \(battleLog.map { $0.message.text })")
             }
+            guard chronicle.isHidden, messages.arrangedSubviews.compactMap({ ($0 as? NSTextField)?.stringValue })
+                .contains(where: { $0.contains("recover 3 aether") }) else { failSmoke("Hidden Chronicle did not receive new messages") }
+            toggleChronicle()
+            window.contentView?.layoutSubtreeIfNeeded()
+            guard !chronicle.isHidden, chronicleMenuItem.state == .on,
+                  chronicleButton.attributedTitle.string == "Hide Chronicle" else { failSmoke("Chronicle did not reopen") }
             if let view = window.contentView { saveSmokeSnapshot(view, suffix: "-battle") }
             smokeStep = 9
             act(GameAction(command: "attack"))

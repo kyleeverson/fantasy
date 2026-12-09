@@ -10,6 +10,8 @@ The Mac edition includes the complete adventure, native map rendering, combat an
 
 The bestiary tracks unique creature types encountered and, for each, victories, defeats and successful retreats. Battle history starts with this update; older saves retain their progress but cannot reconstruct past encounters. An active battle in an older save is recorded when loaded.
 
+Use **Hide Chronicle** on the main screen (or **View > Show Chronicle**, Command-L) to toggle the message panel. The setting is remembered, and messages continue to accumulate while the panel is hidden.
+
 These builds are **ad-hoc signed locally, not Developer ID signed or notarized**. Downloaded copies may be blocked by Gatekeeper. For a build you trust, use macOS System Settings > Privacy & Security > Open Anyway when available. Public distribution should use Developer ID signing and Apple notarization; local signature verification is not a substitute.
 
 Quit Aetheria before replacing it with a newer version. To uninstall, move the app to Trash. Saves are outside the app bundle, so replacing or removing the app preserves your journey.
