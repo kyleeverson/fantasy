@@ -57,6 +57,7 @@ public sealed class GameStore(GameEngine engine, World world, string directory)
             var state = JsonSerializer.Deserialize<GameState>(await File.ReadAllTextAsync(path), JsonOptions)
                 ?? throw new JsonException("The saved journey is empty.");
             Validate(state);
+            if (state.Battle is { } battle) state.Bestiary.TryAdd(battle.CreatureId, new());
             return state;
         }
         catch (JsonException ex)
@@ -77,6 +78,8 @@ public sealed class GameStore(GameEngine engine, World world, string directory)
             || state.Flags is null || state.Explored is null || state.Explored.Any(e => e.Value is null)
             || state.Journal is null || state.Journal.Any(e => e is null || e.Title is null || e.Text is null)
             || state.Messages is null || state.Messages.Any(e => e is null || e.Text is null)
+            || state.Bestiary is null || state.Bestiary.Any(e => !Lore.Creatures.Any(c => c.Id == e.Key)
+                || e.Value is null || e.Value.Defeated < 0 || e.Value.Lost < 0 || e.Value.Fled < 0)
             || state.Battle is { } battle && (battle.Hp <= 0 || battle.MaxHp < battle.Hp || !Lore.Creatures.Any(c => c.Id == battle.CreatureId))
             || state.Dialogue is { } dialogue && (dialogue.Title is null || dialogue.Speaker is null || dialogue.Text is null
                 || dialogue.Choices is null || dialogue.Choices.Any(c => c is null || c.Text is null || !DialogueChoices.Contains(c.Id))))

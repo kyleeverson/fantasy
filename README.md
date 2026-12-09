@@ -8,6 +8,8 @@ Open **`artifacts/osx-arm64/Aetheria.app`** on an Apple Silicon Mac, or **`artif
 
 The Mac edition includes the complete adventure, native map rendering, combat and spells, dialogue, vitality, aether and experience (toward the next level) bars, a battle panel that replaces the Wanderer section during combat (your vitality and aether bars, the enemy's vitality bar plus a blow-by-blow account of each attack), virtue progression with color-coded progress bars (a tick marks the 60-point awakening threshold; ✦ marks an awakened virtue), atlas, chronicle, bestiary, character panel, and native save file pickers. It runs the shared .NET engine as a private local child process over standard input/output, not an HTTP server. No Terminal window or separately installed .NET is needed to play.
 
+The bestiary tracks unique creature types encountered and, for each, victories, defeats and successful retreats. Battle history starts with this update; older saves retain their progress but cannot reconstruct past encounters. An active battle in an older save is recorded when loaded.
+
 These builds are **ad-hoc signed locally, not Developer ID signed or notarized**. Downloaded copies may be blocked by Gatekeeper. For a build you trust, use macOS System Settings > Privacy & Security > Open Anyway when available. Public distribution should use Developer ID signing and Apple notarization; local signature verification is not a substitute.
 
 Quit Aetheria before replacing it with a newer version. To uninstall, move the app to Trash. Saves are outside the app bundle, so replacing or removing the app preserves your journey.

@@ -706,8 +706,20 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 notes.body.addArrangedSubview(text(entry.text))
             }
         case "bestiary":
-            for creature in catalog.creatures {
+            let encountered = catalog.creatures.filter { state.bestiary[$0.id] != nil }
+            let progress = MeterBar(label: "Creatures encountered", height: 12)
+            progress.update(value: encountered.count, maximum: catalog.creatures.count, color: experienceColor)
+            let progressRow = meterRow(text("Creatures encountered", size: 17),
+                                       text("\(encountered.count) / \(catalog.creatures.count)", size: 17), progress)
+            notes.body.addArrangedSubview(progressRow)
+            progressRow.widthAnchor.constraint(equalTo: notes.body.widthAnchor).isActive = true
+            if encountered.isEmpty {
+                notes.body.addArrangedSubview(text("Your bestiary is empty. Creatures appear here after you encounter them in battle."))
+            }
+            for creature in encountered {
+                guard let entry = state.bestiary[creature.id] else { continue }
                 notes.body.addArrangedSubview(text(creature.name, size: 20, color: NSColor(hex: creature.color)))
+                notes.body.addArrangedSubview(text("Defeated: \(entry.defeated) / Lost to: \(entry.lost) / Escaped: \(entry.fled)"))
                 notes.body.addArrangedSubview(text("\(creature.family) / Tier \(creature.tier) / \(creature.hp) HP / \(creature.attack) attack / \(creature.defense) defense"))
                 notes.body.addArrangedSubview(text(creature.description))
                 notes.body.addArrangedSubview(text("Weakness: \(creature.weakness) / Ability: \(creature.ability.isEmpty ? "None" : creature.ability)"))
@@ -750,7 +762,28 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 if notes.body.frame.width < 200 || notes.body.frame.height <= 0 {
                     self.failSmoke("Field notes layout collapsed: \(name)")
                 }
-                if ["help", "atlas", "path"].contains(name) { self.saveSmokeSnapshot(notes.contentView!, suffix: "-\(name)") }
+                if name == "bestiary" {
+                    let rows = notes.body.arrangedSubviews
+                    guard rows.count > 1, let row = rows[1] as? NSStackView,
+                          let bar = row.arrangedSubviews.last as? MeterBar,
+                          bar.value == state.bestiary.count, bar.maximum == catalog.creatures.count, bar.bounds.width > 100 else {
+                        self.failSmoke("Bestiary progress bar missing or incorrect")
+                    }
+                    let labels = rows.compactMap { ($0 as? NSTextField)?.stringValue }
+                    for creature in catalog.creatures {
+                        guard labels.contains(creature.name) == (state.bestiary[creature.id] != nil) else {
+                            self.failSmoke("Bestiary discovery list is incorrect")
+                        }
+                    }
+                    if let rat = state.bestiary["rat"] {
+                        guard labels.contains("Defeated: \(rat.defeated) / Lost to: \(rat.lost) / Escaped: \(rat.fled)") else {
+                            self.failSmoke("Bestiary battle outcomes are missing")
+                        }
+                    }
+                }
+                if ["help", "atlas", "path"].contains(name) || (name == "bestiary" && !state.bestiary.isEmpty) {
+                    self.saveSmokeSnapshot(notes.contentView!, suffix: "-\(name)")
+                }
                 self.smokePanels.insert(name)
                 notes.finish()
             }
@@ -958,7 +991,10 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
             act(GameAction(command: "attack"))
         case 9...30:
             guard !wanderer.isHidden, combat.isHidden, battleLog.isEmpty, state.hero.xp > 0,
-                  experienceBar.value == state.hero.xp else { failSmoke("Wanderer section or experience did not update after battle") }
+                  experienceBar.value == state.hero.xp, state.bestiary["rat"]?.defeated == 1 else {
+                failSmoke("Wanderer section, experience or bestiary did not update after battle")
+            }
+            panel("bestiary")
             engine?.stop()
             do {
                 if let directory = smokeDirectory { try FileManager.default.removeItem(at: directory) }

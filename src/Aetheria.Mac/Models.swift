@@ -29,12 +29,17 @@ struct GameState: Decodable {
     let mapId: String
     let x, y, turn, day: Int
     let battle: Battle?
+    let bestiary: [String: BestiaryEntry]
     let dialogue: Dialogue?
     let flags: Set<String>
     let explored: [String: Set<Int>]
     let journal: [JournalEntry]
     let messages: [Message]
     let won: Bool
+}
+
+struct BestiaryEntry: Decodable {
+    let defeated, lost, fled: Int
 }
 
 struct Hero: Decodable {

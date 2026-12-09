@@ -51,6 +51,13 @@ public sealed class Battle
     public bool Boss { get; set; }
 }
 
+public sealed class BestiaryEntry
+{
+    public int Defeated { get; set; }
+    public int Lost { get; set; }
+    public int Fled { get; set; }
+}
+
 public sealed record JournalEntry(string Title, string Text, int Day);
 public sealed record Message(string Text, string Tone = "normal");
 public sealed record Choice(string Id, string Text);
@@ -72,6 +79,7 @@ public sealed class GameState
     public int Turn { get; set; }
     public uint RandomState { get; set; } = 314159265;
     public Battle? Battle { get; set; }
+    public Dictionary<string, BestiaryEntry> Bestiary { get; set; } = [];
     public Dialogue? Dialogue { get; set; }
     public HashSet<string> Flags { get; set; } = [];
     public Dictionary<string, HashSet<int>> Explored { get; set; } = [];

@@ -333,14 +333,22 @@ public partial class MainWindow : Window
 
     private void Bestiary()
     {
+        if (state is null) return;
         var window = new FieldWindow(this, "Creatures of the Reach", "A field guide to the unfamiliar");
-        foreach (var creature in Lore.Creatures)
+        var encountered = Lore.Creatures.Where(c => state.Bestiary.ContainsKey(c.Id)).ToList();
+        window.Body.Children.Add(Theme.Text($"Creatures encountered: {encountered.Count} / {Lore.Creatures.Length}", 15, true));
+        window.Body.Children.Add(new ProgressBar { Minimum = 0, Maximum = Lore.Creatures.Length, Value = encountered.Count, Height = 12, Margin = new Thickness(0, 0, 0, 12) });
+        if (encountered.Count == 0)
+            window.Body.Children.Add(Theme.Text("Your bestiary is empty. Creatures appear here after you encounter them in battle."));
+        foreach (var creature in encountered)
         {
+            var entry = state.Bestiary[creature.Id];
             var row = new DockPanel();
             var image = new Image { Source = MapControl.CreatureArt(creature), Width = 52, Height = 52, Margin = new Thickness(0, 10, 20, 0), VerticalAlignment = VerticalAlignment.Top };
             RenderOptions.SetBitmapScalingMode(image, BitmapScalingMode.NearestNeighbor); row.Children.Add(image);
             var panel = new StackPanel();
             panel.Children.Add(Theme.Heading(creature.Name, 23));
+            panel.Children.Add(Theme.Text($"Defeated: {entry.Defeated} · Lost to: {entry.Lost} · Escaped: {entry.Fled}", 13, true));
             panel.Children.Add(Theme.Text($"{creature.Family} · Tier {creature.Tier} · {creature.Hp} HP · {creature.Attack} attack · {creature.Defense} defense", 12, true));
             panel.Children.Add(Theme.Text(creature.Description));
             panel.Children.Add(Theme.Text($"Weakness: {creature.Weakness}" + (creature.Ability.Length > 0 ? $" · Ability: {creature.Ability}" : ""), 12, true));

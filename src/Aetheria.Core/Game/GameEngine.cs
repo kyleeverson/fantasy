@@ -24,6 +24,7 @@ public sealed class GameEngine(World world)
         }
         if (s.Battle is not null)
         {
+            s.Bestiary.TryAdd(s.Battle.CreatureId, new());
             switch (action.Command)
             {
                 case "attack": Attack(s); break;
@@ -299,6 +300,7 @@ public sealed class GameEngine(World world)
     {
         var creature = Lore.Creature(creatureId);
         s.Battle = new() { CreatureId = creatureId, EntityId = entityId, Hp = creature.Hp, MaxHp = creature.Hp, Boss = boss };
+        s.Bestiary.TryAdd(creatureId, new());
         Say(s, $"{creature.Name} {(boss ? "rises to challenge you" : "bars your way")}. Weakness: {creature.Weakness}.", "combat");
     }
 
@@ -399,6 +401,7 @@ public sealed class GameEngine(World world)
         var b = s.Battle!;
         if (b.Hp > 0) return false;
         var foe = Lore.Creature(b.CreatureId);
+        s.Bestiary[b.CreatureId].Defeated++;
         s.Turn++;
         s.Hero.Xp += foe.Xp; s.Hero.Gold += foe.Gold;
         if (b.EntityId.Length > 0) s.Flags.Add($"removed:{b.EntityId}");
@@ -419,6 +422,7 @@ public sealed class GameEngine(World world)
     {
         if (Roll(s, 100) < (s.Battle!.Boss ? 50 : 75))
         {
+            s.Bestiary[s.Battle.CreatureId].Fled++;
             s.Battle = null;
             var map = world.Maps[s.MapId];
             if (map.Kind == "dungeon") { s.X = 3; s.Y = 3; }
@@ -441,6 +445,7 @@ public sealed class GameEngine(World world)
 
     private void Defeat(GameState s)
     {
+        s.Bestiary[s.Battle!.CreatureId].Lost++;
         var loss = Math.Min(s.Hero.Gold, 12);
         s.Hero.Gold -= loss;
         s.Hero.Hp = s.Hero.MaxHp; s.Hero.Mana = s.Hero.MaxMana / 2; s.Hero.Poisoned = false;

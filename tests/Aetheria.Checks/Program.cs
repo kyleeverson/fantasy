@@ -1,5 +1,6 @@
 using Aetheria.Game;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 
 var world = new World();
 var engine = new GameEngine(world);
@@ -132,6 +133,36 @@ Test("Combat, weakness, regeneration, guarding, and spell restrictions", () =>
     Check(s.Hero.Mana == 10, "Offensive spells outside battle cost nothing");
 });
 
+Test("Bestiary records encounters and battle outcomes", () =>
+{
+    var s = engine.NewGame();
+    void Encounter()
+    {
+        Place(s, "dungeon-hearth-1", 16, 11);
+        Action(s, "interact", "dungeon-hearth-1-foe-a");
+        Check(s.Battle?.CreatureId == "rat", "Encounter begins against the expected creature");
+    }
+
+    Check(s.Bestiary.Count == 0, "New journeys have an empty bestiary");
+    Encounter();
+    Check(s.Bestiary.Count == 1 && s.Bestiary.ContainsKey("rat"), "An encounter discovers its creature immediately");
+    s.RandomState = 4;
+    Action(s, "flee");
+    Check(s.Battle is not null && s.Bestiary["rat"].Fled == 0, "A failed retreat is not counted");
+    s.RandomState = 1;
+    Action(s, "flee");
+    Check(s.Battle is null && s.Bestiary["rat"].Fled == 1, "A successful retreat is counted");
+    Encounter();
+    s.Hero.Hp = 1;
+    Action(s, "guard");
+    Check(s.Battle is null && s.Bestiary["rat"].Lost == 1, "A defeat is counted");
+    Encounter();
+    Action(s, "cast", "ember");
+    Check(s.Battle is null && s.Bestiary["rat"].Defeated == 1, "A spell victory is counted");
+    Check(s.Bestiary.Count == 1 && s.Bestiary["rat"].Fled == 1 && s.Bestiary["rat"].Lost == 1,
+        "Repeated encounters retain earlier outcomes without increasing discovery progress");
+});
+
 Test("Frost, wards, poison, consumables, and defeat", () =>
 {
     var s = engine.NewGame(); s.Hero.Level = 3;
@@ -252,14 +283,22 @@ Test("Desktop save import/export preserves web journeys and protects existing pr
         legacy.Flags.Add("quest:hearth");
         legacy.Battle = new() { CreatureId = "wolf", Hp = 12, MaxHp = 22, EntityId = "dungeon-hearth-2-foe-a" };
         legacy.Explored[legacy.MapId] = [3 * 33 + 3];
-        File.WriteAllText(source, JsonSerializer.Serialize(legacy, options));
+        var oldSave = JsonSerializer.SerializeToNode(legacy, options)!.AsObject();
+        oldSave.Remove("bestiary");
+        File.WriteAllText(source, oldSave.ToJsonString());
         var imported = store.Import(id, source).GetAwaiter().GetResult();
         Check(imported.Hero.Name == "Web traveler" && imported.MapId == legacy.MapId, "The original web JSON format imports to the desktop");
         Check(imported.Hero.Weapon == 1 && imported.Hero.Virtues["mercy"] == 60 && imported.Flags.Contains("quest:hearth"),
             "Equipment, virtues, and quest flags survive migration");
         Check(imported.Battle?.Hp == 12 && imported.Battle.EntityId == legacy.Battle.EntityId, "A battle can resume after import");
+        Check(imported.Bestiary.Count == 1 && imported.Bestiary.ContainsKey("wolf"), "Legacy active battles are discovered without inventing outcomes");
         Check(JsonSerializer.Deserialize<GameState>(File.ReadAllText(store.SavePath(id) + ".bak"), options)!.Hero.Name == "Desktop traveler",
             "Import backs up the replaced journey");
+        Action(imported, "attack");
+        while (imported.Battle is not null) Action(imported, "attack");
+        Check(imported.Bestiary["wolf"].Defeated + imported.Bestiary["wolf"].Lost == 1, "A resumed legacy battle records its outcome");
+        File.WriteAllText(source, JsonSerializer.Serialize(imported, options));
+        imported = store.Import(id, source).GetAwaiter().GetResult();
         store.Export(id, exported).GetAwaiter().GetResult();
         Check(JsonSerializer.Serialize(JsonSerializer.Deserialize<GameState>(File.ReadAllText(exported), options), options)
             == JsonSerializer.Serialize(imported, options), "Export preserves the complete game state");
@@ -267,8 +306,9 @@ Test("Desktop save import/export preserves web journeys and protects existing pr
         var malformedDialogue = engine.NewGame();
         malformedDialogue.Dialogue = new("Broken choice", "Unknown", "This is not a valid saved choice.", [new("quest:unknown:good", "Invalid")]);
         var invalidMap = engine.NewGame(); invalidMap.MapId = "nonexistent";
+        var invalidBestiary = engine.NewGame(); invalidBestiary.Bestiary["rat"] = new() { Lost = -1 };
         foreach (var invalid in new[] { "{broken", "{}", "{\"version\":2}", "{\"version\":1,\"mapId\":\"nonexistent\"}", "{\"version\":1,\"hero\":null}",
-            JsonSerializer.Serialize(malformedDialogue, options), JsonSerializer.Serialize(invalidMap, options) })
+            JsonSerializer.Serialize(malformedDialogue, options), JsonSerializer.Serialize(invalidMap, options), JsonSerializer.Serialize(invalidBestiary, options) })
         {
             File.WriteAllText(source, invalid);
             var rejected = false;
