@@ -414,7 +414,6 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
             ActionButton("Journal [J]") { [weak self] in self?.panel("journal") },
             ActionButton("Virtues [V]") { [weak self] in self?.panel("path") }], horizontal: true)
         let root = BackgroundStack(views: [
-            text("AETHERIA  /  THE EIGHTFOLD PATH", size: 12, color: NSColor(hex: "#B8C5A1")),
             columns, actions, directions, objective, status
         ])
         root.orientation = .vertical
