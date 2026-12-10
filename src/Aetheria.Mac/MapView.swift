@@ -131,12 +131,9 @@ final class MapView: NSView {
             r(13, 5, 6, 4, "#B2B6A0")
         case "~":
             r(3, 8, 11, 1, "#49675A"); r(17, 20, 10, 1, "#49675A")
-        case "#", "H", "_", "=", "+":
+        case "#", "H", "_", "=", "+", "<", ">":
             for y in stride(from: 2, to: 32, by: 8) { r(0, CGFloat(y), 32, 1, "#404739") }
             r(15, 2, 1, 8, "#404739"); r(7, 10, 1, 8, "#404739")
-        case "<", ">":
-            r(4, 4, 24, 25, "#252E29")
-            for i in 0..<5 { r(6, CGFloat(6 + i * 4), CGFloat(20 - i * 2), 3, "#939079") }
         case "f", ",":
             r(6, 12, 3, 3, "#D0BD83"); r(24, 22, 3, 3, "#DCA0B3")
         default:
@@ -175,6 +172,25 @@ final class MapView: NSView {
             NSColor(hex: "#B8A0DD").setFill()
             NSBezierPath(ovalIn: inset).fill()
             fill(inset.insetBy(dx: 5, dy: 5), "#101C15")
+        case "stairsUp", "stairsDown":
+            func point(_ x: CGFloat, _ y: CGFloat) -> NSPoint {
+                NSPoint(x: rect.minX + x * rect.width / 32, y: rect.minY + y * rect.height / 32)
+            }
+            func block(_ x: CGFloat, _ y: CGFloat, _ width: CGFloat, _ height: CGFloat, _ color: String) {
+                fill(NSRect(x: rect.minX + x * rect.width / 32, y: rect.minY + y * rect.height / 32,
+                            width: width * rect.width / 32, height: height * rect.height / 32), color)
+            }
+            let up = entity.kind == "stairsUp"
+            block(1, 2, 30, 28, "#26332B")
+            for step in 0..<5 {
+                let shade = up ? step : 4 - step
+                let colors = ["#D2C9A6", "#B6AF8F", "#99977E", "#7C816E", "#606A5D"]
+                block(3, CGFloat(4 + step * 5), 15, 4, colors[shade])
+            }
+            let arrow = up
+                ? [point(24, 4), point(30, 12), point(27, 12), point(27, 25), point(21, 25), point(21, 12), point(18, 12)]
+                : [point(21, 5), point(27, 5), point(27, 18), point(30, 18), point(24, 27), point(18, 18), point(21, 18)]
+            polygon(arrow, up ? "#E5CC83" : "#91C6BC")
         case "monster", "boss":
             fill(inset, entity.kind == "boss" ? "#B8A0DD" : "#B8836B")
             fill(NSRect(x: inset.minX + 3, y: inset.minY + 5, width: 3, height: 3), "#F2D48A")

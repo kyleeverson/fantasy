@@ -1044,6 +1044,37 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 failSmoke("Wanderer section, experience or bestiary did not update after battle")
             }
             panel("bestiary")
+            do {
+                let exported = saveDirectory.appendingPathComponent("export.json")
+                guard var journey = try JSONSerialization.jsonObject(with: Data(contentsOf: exported)) as? [String: Any] else {
+                    failSmoke("Exported journey is not a JSON object")
+                }
+                journey["mapId"] = "dungeon-hearth-1"
+                journey["x"] = 3
+                journey["y"] = 4
+                journey["explored"] = ["dungeon-hearth-1": Array(0..<(33 * 25))]
+                let fixture = saveDirectory.appendingPathComponent("stairs.json")
+                try JSONSerialization.data(withJSONObject: journey).write(to: fixture)
+                smokeStep = 31
+                request(Request(operation: "import", path: fixture.path))
+            } catch { failSmoke(error.localizedDescription) }
+        case 31:
+            guard let map = map, map.id == "dungeon-hearth-1",
+                  let up = map.entities.first(where: { $0.kind == "stairsUp" }),
+                  let down = map.entities.first(where: { $0.kind == "stairsDown" }) else {
+                failSmoke("Dungeon stairways are missing")
+            }
+            saveSmokeSnapshot(mapView, suffix: "-stairs-up")
+            let downPreview = GameState(hero: state.hero, mapId: map.id, x: down.x, y: down.y - 1,
+                                        turn: state.turn, day: state.day, battle: state.battle,
+                                        bestiary: state.bestiary, dialogue: state.dialogue, flags: state.flags,
+                                        explored: state.explored, journal: state.journal, messages: state.messages, won: state.won)
+            guard abs(up.x - state.x) + abs(up.y - state.y) <= 1 else { failSmoke("Up stairs preview is misplaced") }
+            mapView.state = downPreview
+            mapView.needsDisplay = true
+            saveSmokeSnapshot(mapView, suffix: "-stairs-down")
+            mapView.state = state
+            mapView.needsDisplay = true
             engine?.stop()
             do {
                 if let directory = smokeDirectory { try FileManager.default.removeItem(at: directory) }

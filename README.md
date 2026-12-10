@@ -14,6 +14,8 @@ The bestiary tracks unique creature types encountered and, for each, victories, 
 
 Use **Hide Chronicle** on the main screen (or **View > Show Chronicle**, Command-L) to toggle the message panel. The setting is remembered, and messages continue to accumulate while the panel is hidden.
 
+In dungeons, stairs with a gold up arrow lead up or back to the surface; stairs with a blue down arrow lead deeper. Stand on or next to a staircase and interact to use it.
+
 These builds are **ad-hoc signed locally, not Developer ID signed or notarized**. Downloaded copies may be blocked by Gatekeeper. For a build you trust, use macOS System Settings > Privacy & Security > Open Anyway when available. Public distribution should use Developer ID signing and Apple notarization; local signature verification is not a substitute.
 
 Quit Aetheria before replacing it with a newer version. To uninstall, move the app to Trash. Saves are outside the app bundle, so replacing or removing the app preserves your journey.
