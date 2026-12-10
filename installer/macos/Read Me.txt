@@ -1,0 +1,29 @@
+Aetheria: The Eightfold Path
+
+INSTALL
+
+Requires macOS 15 or newer. Use the osx-arm64 disk image for Apple Silicon
+or osx-x64 for Intel.
+
+1. Quit Aetheria if it is running.
+2. Drag Aetheria.app to the Applications folder in this window.
+3. If replacing an earlier copy, choose Replace.
+4. Eject the Aetheria disk image.
+5. Open Aetheria from Applications.
+
+The app includes its .NET runtime. No separate installation is needed.
+Copy the app before playing; do not run it directly from the disk image.
+
+SECURITY
+
+This build is ad-hoc signed locally, not Developer ID signed or notarized.
+macOS may block downloaded copies. Only for a build you trust, use
+System Settings > Privacy & Security > Open Anyway when available.
+
+SAVES AND REMOVAL
+
+Your journey is stored in:
+~/Library/Application Support/Aetheria/saves
+
+Replacing or removing the application does not remove your saved journey.
+To uninstall, quit Aetheria and move it from Applications to Trash.

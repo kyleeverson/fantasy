@@ -6,6 +6,8 @@ An original, single-player **Windows and macOS desktop fantasy RPG** with a shar
 
 Open **`artifacts/osx-arm64/Aetheria.app`** on an Apple Silicon Mac, or **`artifacts/osx-x64/Aetheria.app`** on an Intel Mac. Both require **macOS 15 or newer** and include their own .NET runtime. For distribution, use the matching **`Aetheria-1.1.0-osx-arm64.zip`** or **`Aetheria-1.1.0-osx-x64.zip`** in the same directory. Unzip it and drag **Aetheria.app** to Applications, then launch it normally.
 
+For a drag-to-Applications installer, open **`artifacts/osx-arm64/Aetheria-1.1.0-osx-arm64.dmg`** (Apple Silicon) or **`artifacts/osx-x64/Aetheria-1.1.0-osx-x64.dmg`** (Intel). Quit any running copy, drag **Aetheria.app** onto **Applications**, eject the disk image, then launch the installed app. Replacing an older copy preserves your saves.
+
 The Mac edition includes the complete adventure, native map rendering, combat and spells, dialogue, vitality, aether and experience (toward the next level) bars, a battle panel that replaces the Wanderer section during combat (your vitality and aether bars, the enemy's vitality bar plus a blow-by-blow account of each attack), virtue progression with color-coded progress bars (a tick marks the 60-point awakening threshold; ✦ marks an awakened virtue), atlas, chronicle, bestiary, character panel, and native save file pickers. It runs the shared .NET engine as a private local child process over standard input/output, not an HTTP server. No Terminal window or separately installed .NET is needed to play.
 
 The bestiary tracks unique creature types encountered and, for each, victories, defeats and successful retreats. Battle history starts with this update; older saves retain their progress but cannot reconstruct past encounters. An active battle in an older save is recorded when loaded.
@@ -27,6 +29,15 @@ open artifacts/osx-arm64/Aetheria.app
 ```
 
 The build produces a self-contained `.app` bundle and a versioned ZIP under `artifacts/<runtime>/`. It compiles the AppKit client with Apple's Swift compiler, bundles the matching .NET engine, and applies and verifies local ad-hoc signatures. Build on a Mac; the Windows project and installer do not change. Update both `src/Aetheria.Mac/Info.plist` version fields and the Mac engine project's `Version` for a new Mac release.
+
+To rebuild the app and package a compressed, verified `.dmg` with an Applications shortcut and installation instructions:
+
+```sh
+bash build-macos-installer.sh             # Apple Silicon
+bash build-macos-installer.sh osx-x64     # Intel
+```
+
+The installer script uses macOS's built-in `hdiutil` and needs no additional packaging tools. Disk images carry the same ad-hoc signing and notarization limitations as the ZIP releases.
 
 ## Play on Windows
 
