@@ -157,8 +157,22 @@ final class MapView: NSView {
             fill(inset, "#B7B08C")
             fill(NSRect(x: rect.midX - 3, y: rect.midY + 1, width: 6, height: rect.height / 3), "#25372B")
             fill(NSRect(x: inset.minX, y: inset.minY - 3, width: 6, height: 8), "#D0B978")
-        case "dungeon", "sanctum":
-            NSColor(hex: entity.kind == "sanctum" ? "#B8A0DD" : "#89917C").setFill()
+        case "dungeon":
+            func point(_ x: CGFloat, _ y: CGFloat) -> NSPoint {
+                NSPoint(x: rect.minX + x * rect.width / 32, y: rect.minY + y * rect.height / 32)
+            }
+            polygon([point(1, 28), point(3, 18), point(8, 8), point(13, 5), point(20, 6),
+                     point(25, 10), point(30, 20), point(31, 28)], "#687360")
+            polygon([point(3, 20), point(9, 9), point(14, 7), point(20, 8), point(16, 11),
+                     point(10, 12), point(7, 19)], "#A1AA91")
+            polygon([point(6, 28), point(7, 21), point(10, 16), point(14, 13), point(19, 13),
+                     point(23, 16), point(26, 22), point(27, 28)], "#26332B")
+            polygon([point(9, 28), point(10, 21), point(13, 17), point(19, 17),
+                     point(22, 21), point(23, 28)], "#101B17")
+            polygon([point(5, 28), point(11, 27), point(22, 27), point(28, 29),
+                     point(26, 31), point(7, 31)], "#8A9075")
+        case "sanctum":
+            NSColor(hex: "#B8A0DD").setFill()
             NSBezierPath(ovalIn: inset).fill()
             fill(inset.insetBy(dx: 5, dy: 5), "#101C15")
         case "monster", "boss":

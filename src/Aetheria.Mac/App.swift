@@ -931,6 +931,20 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
         case 0:
             guard catalog.creatures.count == 23, catalog.spells.count == 8,
                   catalog.realms.count == 8, state.mapId == "world" else { failSmoke("Incomplete game content") }
+            guard let map = map, let cave = map.entities.first(where: { $0.kind == "dungeon" }) else {
+                failSmoke("World map has no cave entrance")
+            }
+            var explored = state.explored
+            explored[map.id] = Set(0..<(map.width * map.height))
+            let cavePreview = GameState(hero: state.hero, mapId: map.id, x: cave.x - 1, y: cave.y,
+                                        turn: state.turn, day: state.day, battle: state.battle,
+                                        bestiary: state.bestiary, dialogue: state.dialogue, flags: state.flags,
+                                        explored: explored, journal: state.journal, messages: state.messages, won: state.won)
+            mapView.state = cavePreview
+            mapView.needsDisplay = true
+            saveSmokeSnapshot(mapView, suffix: "-cave")
+            mapView.state = state
+            mapView.needsDisplay = true
             smokeStep = 1
             act(GameAction(command: "interact"))
         case 1:
