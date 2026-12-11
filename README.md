@@ -14,7 +14,7 @@ The bestiary tracks unique creature types encountered and, for each, victories, 
 
 Use **Hide Chronicle** on the main screen (or **View > Show Chronicle**, Command-L) to toggle the message panel. The setting is remembered, and messages continue to accumulate while the panel is hidden.
 
-In dungeons, stairs with a gold up arrow lead up or back to the surface; stairs with a blue down arrow lead deeper. Stand on or next to a staircase and interact to use it.
+On Mac, dungeons use a first-person view with a local minimap. Use W/S or the up/down arrows to move forward/back, and A/D or the left/right arrows to turn. Click a nearby minimap tile to interact or move. Stairs with a gold up arrow lead up or back to the surface; blue down arrows lead deeper. Stand on or next to a staircase and interact to use it.
 
 These builds are **ad-hoc signed locally, not Developer ID signed or notarized**. Downloaded copies may be blocked by Gatekeeper. For a build you trust, use macOS System Settings > Privacy & Security > Open Anyway when available. Public distribution should use Developer ID signing and Apple notarization; local signature verification is not a substitute.
 
@@ -95,7 +95,7 @@ For unattended deployment under the player's account, setup and uninstall suppor
 
 | Action | Key |
 |---|---|
-| Move one tile | WASD / arrow keys |
+| Move one tile | WASD / arrow keys (Mac dungeons: W/S move, A/D turn) |
 | Enter, talk, loot, use stairs | E, while on or next to the object |
 | Strike in combat | Space / E |
 | Guard and recover 3 aether | G |
@@ -108,7 +108,7 @@ For unattended deployment under the player's account, setup and uninstall suppor
 | Reload the saved journey | F5 |
 | New / import / export journey | Ctrl+N / Ctrl+O / Ctrl+Shift+S (Mac: Command instead of Ctrl) |
 
-All actions are also available through buttons or the menu. Click a nearby tile to walk toward it, or click an adjacent person or entrance to interact. The window is resizable, the map adapts to its viewport, and field notes scroll. Mac also supports **Command+R** to reload; laptops may require Fn for F1/F5. Native Windows sound feedback is opt-in under Help.
+All actions are also available through buttons or the menu. Click a nearby tile to walk toward it, or click an adjacent person or entrance to interact; in Mac dungeons, use the minimap for tile selection. The window is resizable, the map adapts to its viewport, and field notes scroll. Mac also supports **Command+R** to reload; laptops may require Fn for F1/F5. Native Windows sound feedback is opt-in under Help.
 
 The game is turn-based. Nothing moves or attacks while you read or choose a spell.
 

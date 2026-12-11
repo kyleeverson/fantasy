@@ -312,6 +312,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var primary: ActionButton!
     private var secondary: ActionButton!
     private var retreat: ActionButton!
+    private var directionButtons: [ActionButton] = []
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         do {
@@ -409,11 +410,13 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
             ActionButton("Spells [C]") { [weak self] in self?.panel("spells") },
             ActionButton("Draught [1]") { [weak self] in self?.act(GameAction(command: "potion", target: "health")) },
             ActionButton("Aether [2]") { [weak self] in self?.act(GameAction(command: "potion", target: "ether")) }], horizontal: true)
-        let directions = stack([
-            ActionButton("North") { [weak self] in self?.act(GameAction(command: "move", dy: -1)) },
-            ActionButton("West") { [weak self] in self?.act(GameAction(command: "move", dx: -1)) },
-            ActionButton("South") { [weak self] in self?.act(GameAction(command: "move", dy: 1)) },
-            ActionButton("East") { [weak self] in self?.act(GameAction(command: "move", dx: 1)) },
+        directionButtons = [
+            ActionButton("North") { [weak self] in self?.navigate("north") },
+            ActionButton("West") { [weak self] in self?.navigate("west") },
+            ActionButton("South") { [weak self] in self?.navigate("south") },
+            ActionButton("East") { [weak self] in self?.navigate("east") }
+        ]
+        let directions = stack(directionButtons + [
             ActionButton("Atlas [M]") { [weak self] in self?.panel("atlas") },
             ActionButton("Journal [J]") { [weak self] in self?.panel("journal") },
             ActionButton("Virtues [V]") { [weak self] in self?.panel("path") },
@@ -508,6 +511,10 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 busy = false
                 switch result {
                 case .success(let response):
+                    if let nextMap = response.map, nextMap.kind == "dungeon",
+                       (map?.id != nextMap.id || ["load", "import", "new"].contains(command.operation)), let next = response.state {
+                        mapView.facing = next.y > nextMap.height / 2 ? .north : .south
+                    }
                     state = response.state
                     map = response.map
                     if let content = response.catalog { catalog = content }
@@ -549,10 +556,6 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
         \(h.poisoned ? "POISONED - seek healing" : "")
         """
         location.stringValue = map.name
-        let nearby = map.entities.filter {
-            !state.flags.contains("removed:\($0.id)") && abs($0.x - state.x) + abs($0.y - state.y) <= 1
-        }.sorted { abs($0.x - state.x) + abs($0.y - state.y) < abs($1.x - state.x) + abs($1.y - state.y) }.first
-        coordinates.stringValue = "Day \(state.day) / [\(state.x), \(state.y)] / " + (nearby.map { "\($0.name) - E to interact" } ?? map.kind.capitalized)
         objective.stringValue = value
         virtues.arrangedSubviews.forEach { virtues.removeArrangedSubview($0); $0.removeFromSuperview() }
         virtueBars.removeAll()
@@ -578,8 +581,45 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
             attributes: [.foregroundColor: NSColor(hex: "#E5CC83")])
         retreat.isEnabled = state.battle != nil
         mapView.state = state; mapView.map = map; mapView.needsDisplay = true
-        mapView.setAccessibilityLabel("\(map.name), position \(state.x), \(state.y). Move with arrow keys or WASD; E to interact.")
+        updateNavigation()
         window.makeFirstResponder(mapView)
+    }
+
+    private func updateNavigation() {
+        guard let map = map, let state = state else { return }
+        let dungeon = map.kind == "dungeon"
+        let titles = dungeon ? ["Forward", "Turn Left", "Back", "Turn Right"] : ["North", "West", "South", "East"]
+        for (button, title) in zip(directionButtons, titles) {
+            button.attributedTitle = NSAttributedString(string: title, attributes: [.foregroundColor: NSColor(hex: "#E5CC83")])
+        }
+        let facing = dungeon ? " / Facing \(mapView.facing.name)" : ""
+        let nearby = map.entities.filter {
+            !state.flags.contains("removed:\($0.id)") && abs($0.x - state.x) + abs($0.y - state.y) <= 1
+        }.sorted { abs($0.x - state.x) + abs($0.y - state.y) < abs($1.x - state.x) + abs($1.y - state.y) }.first
+        coordinates.stringValue = "Day \(state.day) / [\(state.x), \(state.y)]\(facing) / "
+            + (nearby.map { "\($0.name) - E to interact" } ?? map.kind.capitalized)
+        mapView.setAccessibilityLabel("\(map.name), position \(state.x), \(state.y)\(facing). "
+            + (dungeon ? "Up and down move; left and right turn. Use the minimap to select nearby objects." : "Move with arrow keys or WASD.")
+            + " E to interact.")
+    }
+
+    private func navigate(_ direction: String) {
+        guard !busy, !blocked, let state = state, state.dialogue == nil else { return }
+        if map?.kind == "dungeon" {
+            guard state.battle == nil else { return }
+            if direction == "west" || direction == "east" {
+                mapView.facing = mapView.facing.turned(direction == "west" ? -1 : 1)
+                mapView.needsDisplay = true
+                updateNavigation()
+                return
+            }
+            let vector = mapView.facing.vector
+            let sign = direction == "north" ? 1 : -1
+            act(GameAction(command: "move", dx: vector.x * sign, dy: vector.y * sign))
+        } else {
+            let vector = ["north": (0, -1), "west": (-1, 0), "south": (0, 1), "east": (1, 0)][direction]!
+            act(GameAction(command: "move", dx: vector.0, dy: vector.1))
+        }
     }
 
     private func refreshBattle(_ state: GameState, _ catalog: Catalog, continuing: Bool) {
@@ -643,20 +683,20 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if event.modifierFlags.intersection([.command, .control, .option]).isEmpty == false { return false }
         if busy || NSApp.modalWindow != nil { return false }
         let character = event.charactersIgnoringModifiers?.lowercased() ?? ""
+        let directions = [123: "west", 124: "east", 125: "south", 126: "north"]
+        let letterDirections = ["w": "north", "s": "south", "a": "west", "d": "east"]
+        if let direction = directions[Int(event.keyCode)] ?? letterDirections[character] {
+            if !event.isARepeat || map?.kind != "dungeon" || direction == "north" || direction == "south" {
+                navigate(direction)
+            }
+            return true
+        }
         let action: GameAction?
         switch event.keyCode {
-        case 123: action = GameAction(command: "move", dx: -1)
-        case 124: action = GameAction(command: "move", dx: 1)
-        case 125: action = GameAction(command: "move", dy: 1)
-        case 126: action = GameAction(command: "move", dy: -1)
         case 96: reload(); return true
         case 122: panel("help"); return true
         default:
             switch character {
-            case "w": action = GameAction(command: "move", dy: -1)
-            case "s": action = GameAction(command: "move", dy: 1)
-            case "a": action = GameAction(command: "move", dx: -1)
-            case "d": action = GameAction(command: "move", dx: 1)
             case "e", " ": action = GameAction(command: state?.battle == nil ? "interact" : "attack")
             case "r": action = GameAction(command: "camp")
             case "g": action = GameAction(command: "guard")
@@ -767,7 +807,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
             notes.body.addArrangedSubview(text("Weapon rank \(h.weapon)/3 / Armor rank \(h.armor)/3\nLeveling restores vitality and aether, adds 9 maximum health and 5 maximum aether, and improves attack and defense. City smiths upgrade weapons and armor."))
         default:
             for (heading, body) in [
-                ("Walk the Reach", "WASD or arrows: move. E: enter, speak, loot, stairs or shrine while on or next to it. Click a nearby tile to walk toward it. R: camp for 3 rations. M: atlas. J: chronicle. C: spells. B: bestiary. V: virtues. 1/2: draught/vial. Escape closes field notes. F5 or Command+R reloads."),
+                ("Walk the Reach", "WASD or arrows: move. In dungeons, W/S or up/down move forward/back; A/D or left/right turn. E: enter, speak, loot, stairs or shrine while on or next to it. Click a nearby tile or dungeon minimap to interact. R: camp for 3 rations. M: atlas. J: chronicle. C: spells. B: bestiary. V: virtues. 1/2: draught/vial. Escape closes field notes. F5 or Command+R reloads."),
                 ("Face the dark", "Space/E: strike. G: guard and recover 3 aether. F: retreat. Every attack, spell or potion gives the enemy a turn. Matching elemental weaknesses deals 50% more damage. Fire suppresses regeneration; frost weakens two attacks. Aether spark never costs mana."),
                 ("The Eightfold Path", "Visit every city elder, choose a lesson, and recover the seal on each dungeon's third depth. With a seal and at least 60 of its virtue, meditate at the city's shrine. All eight awakenings open the First Light at [47, 30]. Defeat the Unmaker, then interact with the Heart."),
                 ("Stay a little longer", "Roads prevent random encounters. Camping above ground restores half your health and mana and cures poison. Inns restore you for 10 gold. Wells restore 8 aether daily. Defeat returns you to Hearthmere with seals, virtues and upgrades intact, costing at most 12 gold."),
@@ -1064,22 +1104,83 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
                   let down = map.entities.first(where: { $0.kind == "stairsDown" }) else {
                 failSmoke("Dungeon stairways are missing")
             }
+            guard mapView.facing == .south,
+                  directionButtons.map({ $0.attributedTitle.string }) == ["Forward", "Turn Left", "Back", "Turn Right"] else {
+                failSmoke("Dungeon navigation did not activate")
+            }
+            let originalFrame = window.frame
+            window.setContentSize(NSSize(width: 940, height: 640))
+            window.contentView?.layoutSubtreeIfNeeded()
+            guard let root = window.contentView, chronicleButton.convert(chronicleButton.bounds, to: root).maxX <= root.bounds.maxX else {
+                failSmoke("Dungeon controls overflow the minimum window width")
+            }
+            window.setFrame(originalFrame, display: true)
+            window.contentView?.layoutSubtreeIfNeeded()
+            saveSmokeSnapshot(mapView, suffix: "-dungeon")
+            mapView.facing = .north
+            mapView.needsDisplay = true
             saveSmokeSnapshot(mapView, suffix: "-stairs-up")
             let downPreview = GameState(hero: state.hero, mapId: map.id, x: down.x, y: down.y - 1,
                                         turn: state.turn, day: state.day, battle: state.battle,
                                         bestiary: state.bestiary, dialogue: state.dialogue, flags: state.flags,
                                         explored: state.explored, journal: state.journal, messages: state.messages, won: state.won)
             guard abs(up.x - state.x) + abs(up.y - state.y) <= 1 else { failSmoke("Up stairs preview is misplaced") }
+            mapView.facing = .south
             mapView.state = downPreview
             mapView.needsDisplay = true
             saveSmokeSnapshot(mapView, suffix: "-stairs-down")
             mapView.state = state
             mapView.needsDisplay = true
+            navigate("west")
+            guard mapView.facing == .east, coordinates.stringValue.contains("Facing East") else { failSmoke("Dungeon turning failed") }
+            smokeStep = 32
+            navigate("north")
+        case 32:
+            guard state.x == 4, state.y == 4, mapView.facing == .east else { failSmoke("Forward movement did not follow facing") }
+            smokeStep = 33
+            navigate("south")
+        case 33:
+            guard state.x == 3, state.y == 4 else { failSmoke("Backward movement did not reverse facing") }
+            navigate("west")
+            guard mapView.facing == .north else { failSmoke("Turning north failed") }
+            smokeStep = 34
+            act(GameAction(command: "interact"))
+        case 34:
+            guard state.mapId == "world", directionButtons.map({ $0.attributedTitle.string }) == ["North", "West", "South", "East"] else {
+                failSmoke("Dungeon exit did not restore overworld navigation")
+            }
+            do {
+                let fixture = saveDirectory.appendingPathComponent("stairs.json")
+                guard var journey = try JSONSerialization.jsonObject(with: Data(contentsOf: fixture)) as? [String: Any] else {
+                    failSmoke("Dungeon fixture is not a JSON object")
+                }
+                journey["x"] = 29
+                journey["y"] = 20
+                try JSONSerialization.data(withJSONObject: journey).write(to: fixture)
+                smokeStep = 35
+                request(Request(operation: "import", path: fixture.path))
+            } catch { failSmoke(error.localizedDescription) }
+        case 35:
+            guard mapView.facing == .north, let down = map?.entities.first(where: { $0.kind == "stairsDown" }) else {
+                failSmoke("Dungeon import did not set the correct facing")
+            }
+            smokeStep = 36
+            selectTile(down.x, down.y)
+        case 36:
+            guard state.mapId == "dungeon-hearth-2", state.x == 3, state.y == 3, mapView.facing == .south else {
+                failSmoke("Descending did not restore the dungeon view")
+            }
+            smokeStep = 37
+            act(GameAction(command: "interact"))
+        case 37:
+            guard state.mapId == "dungeon-hearth-1", state.x == 29, state.y == 21, mapView.facing == .north else {
+                failSmoke("Ascending did not restore the dungeon view")
+            }
             engine?.stop()
             do {
                 if let directory = smokeDirectory { try FileManager.default.removeItem(at: directory) }
             } catch { failSmoke(error.localizedDescription) }
-            print("Native Mac smoke check passed: window, map, .NET content, movement, spell, new journey, export, import, vitality, aether, experience and virtue bars, and battle panel.")
+            print("Native Mac smoke check passed: window, maps, first-person dungeon navigation, spell, save, meters and battle panel.")
             NSApp.terminate(nil)
         default: failSmoke("Unknown smoke step")
         }

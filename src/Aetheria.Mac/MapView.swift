@@ -1,5 +1,22 @@
 import AppKit
 
+enum DungeonDirection: Int {
+    case north, east, south, west
+
+    var vector: (x: Int, y: Int) {
+        switch self {
+        case .north: return (0, -1)
+        case .east: return (1, 0)
+        case .south: return (0, 1)
+        case .west: return (-1, 0)
+        }
+    }
+    var name: String { ["North", "East", "South", "West"][rawValue] }
+    func turned(_ steps: Int) -> DungeonDirection {
+        DungeonDirection(rawValue: (rawValue + steps + 4) % 4)!
+    }
+}
+
 extension NSColor {
     convenience init(hex: String) {
         let value = UInt32(hex.trimmingCharacters(in: CharacterSet(charactersIn: "#")), radix: 16) ?? 0
@@ -13,6 +30,7 @@ final class MapView: NSView {
     var state: GameState?
     var map: GameMap?
     var atlas = false
+    var facing: DungeonDirection = .south
     var onTile: ((Int, Int) -> Void)?
     var onKey: ((NSEvent) -> Bool)?
     private var originX = 0, originY = 0
@@ -27,6 +45,15 @@ final class MapView: NSView {
     override func mouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)
         let point = convert(event.locationInWindow, from: nil)
+        if !atlas, map?.kind == "dungeon", let state = state {
+            let size: CGFloat = 14
+            let mini = NSRect(x: bounds.maxX - size * 9 - 12, y: 12, width: size * 9, height: size * 9)
+            if mini.contains(point) {
+                onTile?(state.x + Int((point.x - mini.minX) / size) - 4,
+                        state.y + Int((point.y - mini.minY) / size) - 4)
+            }
+            return
+        }
         onTile?(Int(point.x / tileWidth) + originX, Int(point.y / tileHeight) + originY)
     }
 
@@ -52,6 +79,10 @@ final class MapView: NSView {
         NSGraphicsContext.current?.imageInterpolation = .none
         NSGraphicsContext.current?.shouldAntialias = false
         let tiles = map.tiles.map(Array.init)
+        if !atlas && map.kind == "dungeon" {
+            drawDungeon(map, state, tiles)
+            return
+        }
         let cols: Int, rows: Int
         if atlas {
             tileWidth = bounds.width / CGFloat(map.width)
@@ -104,6 +135,151 @@ final class MapView: NSView {
             NSBezierPath(rect: rect.insetBy(dx: 1, dy: 1)).stroke()
             if !atlas { hero(rect) }
         }
+    }
+
+    private func drawDungeon(_ map: GameMap, _ state: GameState, _ tiles: [[Character]]) {
+        let w = bounds.width, h = bounds.height
+        let forward = facing.vector
+        let fx = Double(forward.x), fy = Double(forward.y)
+        let px = -fy * 0.66, py = fx * 0.66
+        let cx = Double(state.x) + 0.5, cy = Double(state.y) + 0.5
+        let columns = max(1, Int(w / 3))
+        let columnWidth = w / CGFloat(columns)
+        let maxDepth = 6.0
+        let explored = state.explored[map.id] ?? []
+        func wall(_ x: Int, _ y: Int) -> Bool {
+            x < 0 || y < 0 || x >= map.width || y >= map.height || "#H~^".contains(tiles[y][x])
+        }
+        func shade(_ base: NSColor, _ amount: CGFloat) -> NSColor {
+            base.blended(withFraction: min(max(amount, 0), 0.9), of: NSColor(hex: "#101814")) ?? base
+        }
+        for i in 0..<32 {
+            let fraction = CGFloat(i) / 32
+            shade(NSColor(hex: "#394139"), fraction * 0.6).setFill()
+            NSRect(x: 0, y: h * fraction / 2, width: w, height: h / 64 + 1).fill()
+            shade(NSColor(hex: "#5C5947"), (1 - fraction) * 0.6).setFill()
+            NSRect(x: 0, y: h / 2 + h * fraction / 2, width: w, height: h / 64 + 1).fill()
+        }
+        let floorLines = NSBezierPath()
+        floorLines.lineWidth = 1
+        for depth in 1...6 {
+            let y = h / 2 + h / (2 * CGFloat(depth))
+            floorLines.move(to: NSPoint(x: 0, y: y))
+            floorLines.line(to: NSPoint(x: w, y: y))
+        }
+        for x in -4...4 {
+            floorLines.move(to: NSPoint(x: w / 2, y: h / 2))
+            floorLines.line(to: NSPoint(x: w / 2 + CGFloat(x) * w / 4, y: h))
+        }
+        NSColor(hex: "#686956").withAlphaComponent(0.35).setStroke()
+        floorLines.stroke()
+        var depths = [Double](repeating: maxDepth, count: columns)
+        for column in 0..<columns {
+            let camera = 2 * (Double(column) + 0.5) / Double(columns) - 1
+            let rx = fx + px * camera, ry = fy + py * camera
+            var x = state.x, y = state.y
+            let deltaX = rx == 0 ? Double.infinity : abs(1 / rx)
+            let deltaY = ry == 0 ? Double.infinity : abs(1 / ry)
+            let stepX = rx < 0 ? -1 : 1, stepY = ry < 0 ? -1 : 1
+            var sideX = (rx < 0 ? cx - Double(x) : Double(x + 1) - cx) * deltaX
+            var sideY = (ry < 0 ? cy - Double(y) : Double(y + 1) - cy) * deltaY
+            var distance = 0.0, vertical = false
+            while distance < maxDepth {
+                if sideX < sideY {
+                    distance = sideX; sideX += deltaX; x += stepX; vertical = true
+                } else {
+                    distance = sideY; sideY += deltaY; y += stepY; vertical = false
+                }
+                if wall(x, y) { break }
+            }
+            guard distance < maxDepth else { continue }
+            depths[column] = distance
+            let wallHeight = min(h * 4, h / CGFloat(max(distance, 0.1)))
+            let top = (h - wallHeight) / 2
+            let hit = vertical ? cy + distance * ry : cx + distance * rx
+            let mortarX = (hit - floor(hit)) * 4
+            let mortar = mortarX - floor(mortarX) < 0.055
+            let base = NSColor(hex: mortar ? "#454B3D" : vertical ? "#79806A" : "#6C7562")
+            for row in 0..<8 {
+                let wallY = top + CGFloat(row) * wallHeight / 8
+                let color = row % 2 == 0 ? base : shade(base, 0.09)
+                shade(color, CGFloat(distance / maxDepth) * 0.65).setFill()
+                NSRect(x: CGFloat(column) * columnWidth, y: wallY, width: columnWidth + 1, height: wallHeight / 8 + 1).fill()
+                shade(NSColor(hex: "#303A31"), CGFloat(distance / maxDepth) * 0.5).setFill()
+                NSRect(x: CGFloat(column) * columnWidth, y: wallY, width: columnWidth + 1, height: max(1, wallHeight / 100)).fill()
+            }
+        }
+        let visible = map.entities.filter {
+            !state.flags.contains("removed:\($0.id)") && explored.contains($0.y * map.width + $0.x)
+                && ($0.x - state.x) * ($0.x - state.x) + ($0.y - state.y) * ($0.y - state.y) <= 36
+        }.compactMap { entity -> (Entity, Double, Double)? in
+            let dx = Double(entity.x) - Double(state.x), dy = Double(entity.y) - Double(state.y)
+            let depth = dx * fx + dy * fy
+            let lateral = dx * px / 0.66 + dy * py / 0.66
+            return depth > 0.1 && depth < maxDepth ? (entity, depth, lateral) : nil
+        }.sorted { $0.1 > $1.1 }
+        for (entity, depth, lateral) in visible {
+            let size = min(h * 0.4, h * 0.4 / CGFloat(depth))
+            let x = w / 2 + CGFloat(lateral / (depth * 0.66)) * w / 2 - size / 2
+            let rect = NSRect(x: x, y: h / 2 - size * 0.18, width: size, height: size)
+            guard rect.intersects(bounds), let context = NSGraphicsContext.current?.cgContext else { continue }
+            context.saveGState()
+            let path = CGMutablePath()
+            for column in 0..<columns where depths[column] > depth {
+                path.addRect(CGRect(x: CGFloat(column) * columnWidth, y: 0, width: columnWidth + 1, height: h))
+            }
+            context.addPath(path)
+            context.clip()
+            drawDungeonEntity(entity, rect: rect)
+            context.restoreGState()
+        }
+        drawDungeonMinimap(map, state, tiles, explored: explored)
+    }
+
+    private func drawDungeonEntity(_ entity: Entity, rect: NSRect) {
+        if entity.kind == "stairsUp" || entity.kind == "stairsDown" {
+            drawEntity(entity, rect: rect)
+            return
+        }
+        let body = rect.insetBy(dx: rect.width * 0.2, dy: rect.height * 0.2)
+        switch entity.kind {
+        case "chest":
+            fill(body, "#A47845")
+            fill(NSRect(x: body.minX, y: body.midY, width: body.width, height: body.height * 0.12), "#4A3829")
+            fill(NSRect(x: body.midX - body.width * 0.08, y: body.midY, width: body.width * 0.16, height: body.height * 0.25), "#E5CC83")
+        case "monster", "boss":
+            fill(body, entity.kind == "boss" ? "#B8A0DD" : "#B8836B")
+            for x in [body.minX + body.width * 0.2, body.minX + body.width * 0.65] {
+                fill(NSRect(x: x, y: body.minY + body.height * 0.3, width: body.width * 0.15, height: body.height * 0.12), "#F2D48A")
+            }
+        default: break
+        }
+    }
+
+    private func drawDungeonMinimap(_ map: GameMap, _ state: GameState, _ tiles: [[Character]], explored: Set<Int>) {
+        let size: CGFloat = 14
+        let mini = NSRect(x: bounds.maxX - size * 9 - 12, y: 12, width: size * 9, height: size * 9)
+        fill(mini.insetBy(dx: -3, dy: -3), "#141E18")
+        for row in 0..<9 {
+            for col in 0..<9 {
+                let x = state.x + col - 4, y = state.y + row - 4
+                guard x >= 0, y >= 0, x < map.width, y < map.height,
+                      explored.contains(y * map.width + x) else { continue }
+                let cell = NSRect(x: mini.minX + CGFloat(col) * size, y: mini.minY + CGFloat(row) * size, width: size - 1, height: size - 1)
+                fill(cell, tiles[y][x] == "#" ? "#465348" : "#858570")
+                if let entity = map.entities.first(where: { $0.x == x && $0.y == y && !state.flags.contains("removed:\($0.id)") }),
+                   (x - state.x) * (x - state.x) + (y - state.y) * (y - state.y) <= 36 {
+                    let color = entity.kind == "stairsUp" ? "#E5CC83" : entity.kind == "stairsDown" ? "#91C6BC" : "#D6A28D"
+                    fill(cell.insetBy(dx: 4, dy: 4), color)
+                }
+            }
+        }
+        let center = NSPoint(x: mini.midX, y: mini.midY)
+        let direction = facing.vector
+        let dx = CGFloat(direction.x), dy = CGFloat(direction.y)
+        polygon([NSPoint(x: center.x + dx * 6, y: center.y + dy * 6),
+                 NSPoint(x: center.x - dx * 4 - dy * 4, y: center.y - dy * 4 + dx * 4),
+                 NSPoint(x: center.x - dx * 4 + dy * 4, y: center.y - dy * 4 - dx * 4)], "#F1D58C")
     }
 
     private func tile(_ tile: Character, x: Int, y: Int, rect: NSRect, dungeon: Bool) {
