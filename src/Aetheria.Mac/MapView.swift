@@ -90,6 +90,7 @@ final class MapView: NSView {
             cols = map.width; rows = map.height; originX = 0; originY = 0
         } else {
             tileWidth = max(20, min(36, min(bounds.width / 23, bounds.height / 17)))
+            if map.kind == "world" { tileWidth *= 2 }
             tileHeight = tileWidth
             cols = Int(ceil(bounds.width / tileWidth))
             rows = Int(ceil(bounds.height / tileHeight))
@@ -111,6 +112,9 @@ final class MapView: NSView {
                         rect.fill()
                     } else if dungeon && pow(Double(x - state.x), 2) + pow(Double(y - state.y), 2) > 36 {
                         NSColor.black.withAlphaComponent(0.65).setFill()
+                        rect.fill()
+                    } else if map.kind == "world" && pow(Double(x - state.x), 2) + pow(Double(y - state.y), 2) > 20.25 {
+                        NSColor(hex: "#172A18").withAlphaComponent(0.27).setFill()
                         rect.fill()
                     }
                 }

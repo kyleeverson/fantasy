@@ -42,6 +42,7 @@ public sealed class MapControl : FrameworkElement
         var s = State;
         var map = World.Maps[s.MapId];
         tileSize = Math.Clamp(Math.Min(ActualWidth / 27, ActualHeight / 19), 20, 36);
+        if (map.Kind == "world") tileSize *= 2;
         var scale = tileSize / 32;
         var cols = (int)Math.Ceiling(ActualWidth / tileSize);
         var rows = (int)Math.Ceiling(ActualHeight / tileSize);
@@ -62,7 +63,7 @@ public sealed class MapControl : FrameworkElement
                 if (!seen.Contains(ty * map.Width + tx))
                     Rect(dc, x * 32, y * 32, 32, 32, dungeon ? "#F5101C18" : "#D914251C");
                 else if (dungeon && distance > 6) Rect(dc, x * 32, y * 32, 32, 32, "#B3101C18");
-                else if (map.Kind == "world" && distance > 9) Rect(dc, x * 32, y * 32, 32, 32, "#44172A18");
+                else if (map.Kind == "world" && distance > 4.5) Rect(dc, x * 32, y * 32, 32, 32, "#44172A18");
             }
         }
         var entities = map.Entities.Where(e => !s.Flags.Contains($"removed:{e.Id}")

@@ -485,9 +485,10 @@ public sealed class GameEngine(World world)
     {
         var map = world.Maps[s.MapId];
         if (!s.Explored.TryGetValue(s.MapId, out var seen)) { seen = []; s.Explored[s.MapId] = seen; }
-        var radius = map.Kind is "dungeon" or "sanctum" ? 6 : map.Kind == "city" ? 40 : 9;
-        for (var y = Math.Max(0, s.Y - radius); y <= Math.Min(map.Height - 1, s.Y + radius); y++)
-            for (var x = Math.Max(0, s.X - radius); x <= Math.Min(map.Width - 1, s.X + radius); x++)
+        var radius = map.Kind is "dungeon" or "sanctum" ? 6.0 : map.Kind == "city" ? 40.0 : 4.5;
+        var extent = (int)Math.Ceiling(radius);
+        for (var y = Math.Max(0, s.Y - extent); y <= Math.Min(map.Height - 1, s.Y + extent); y++)
+            for (var x = Math.Max(0, s.X - extent); x <= Math.Min(map.Width - 1, s.X + extent); x++)
                 if ((x - s.X) * (x - s.X) + (y - s.Y) * (y - s.Y) <= radius * radius)
                     seen.Add(y * map.Width + x);
     }

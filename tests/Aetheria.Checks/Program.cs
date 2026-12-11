@@ -95,6 +95,25 @@ Test("New game, name sanitization, movement, and adjacent interaction", () =>
     Check(s.X == 1, "Walls block movement");
 });
 
+Test("Overworld exploration matches the closer view and preserves earlier discoveries", () =>
+{
+    var s = engine.NewGame();
+    var map = world.Maps["world"];
+    var seen = s.Explored["world"];
+    for (var dy = -5; dy <= 5; dy++)
+        for (var dx = -5; dx <= 5; dx++)
+            Check(seen.Contains((s.Y + dy) * map.Width + s.X + dx) == (dx * dx + dy * dy <= 20.25),
+                $"Starting visibility at offset {dx},{dy}");
+    var prior = seen.ToHashSet();
+    engine.Act(s, new("move", 1, 0));
+    Check(s.X == 49 && prior.IsSubsetOf(seen), "Moving retains previously explored tiles");
+    Check(seen.Contains(s.Y * map.Width + s.X + 4), "Moving reveals newly visible tiles");
+    Check(!seen.Contains(s.Y * map.Width + s.X + 5), "Moving does not reveal beyond the closer view");
+    Place(s, "city-hearth", 15, 12);
+    Action(s, "camp");
+    Check(s.Explored["city-hearth"].Contains(12 * world.Maps["city-hearth"].Width + 25), "City visibility remains unchanged");
+});
+
 Test("Elder choices, repeat protection, and virtue shrine gates", () =>
 {
     var s = engine.NewGame();

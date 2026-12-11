@@ -1030,6 +1030,39 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
     }
 
+    private func checkWorldZoom(_ state: GameState) {
+        let view = MapView(frame: NSRect(x: 0, y: 0, width: 460, height: 340))
+        func check(kind: String, edge: CGFloat, y: CGFloat) {
+            let map = GameMap(id: kind, name: "Test", kind: kind, theme: "woodland",
+                              tiles: Array(repeating: String(repeating: ".", count: 60), count: 60),
+                              entities: [], width: 60, height: 60, floor: 0)
+            view.map = map
+            view.state = GameState(hero: state.hero, mapId: map.id, x: 30, y: 30, turn: state.turn,
+                                   day: state.day, battle: nil, bestiary: state.bestiary, dialogue: nil,
+                                   flags: state.flags, explored: [map.id: Set(0..<3600)], journal: state.journal,
+                                   messages: state.messages, won: state.won)
+            guard let image = view.bitmapImageRepForCachingDisplay(in: view.bounds) else {
+                failSmoke("Cannot create map zoom image")
+            }
+            view.cacheDisplay(in: view.bounds, to: image)
+            var selected: (Int, Int)?
+            view.onTile = { selected = ($0, $1) }
+            for (x, expected) in [(edge - 1, 30), (edge + 1, 31)] {
+                guard let event = NSEvent.mouseEvent(with: .leftMouseDown, location: NSPoint(x: x, y: y),
+                                                     modifierFlags: [], timestamp: 0, windowNumber: 0,
+                                                     context: nil, eventNumber: 0, clickCount: 1, pressure: 1) else {
+                    failSmoke("Cannot create map selection event")
+                }
+                view.mouseDown(with: event)
+                guard selected?.0 == expected, selected?.1 == 30 else {
+                    failSmoke("\(kind) tile selection does not match the map zoom")
+                }
+            }
+        }
+        check(kind: "world", edge: 280, y: 180)
+        check(kind: "city", edge: 240, y: 170)
+    }
+
     private func advanceSmoke() {
         guard let state = state, let catalog = catalog else { failSmoke("Missing state or catalog") }
         switch smokeStep {
@@ -1037,6 +1070,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
             guard catalog.creatures.count == 23, catalog.spells.count == 8,
                   catalog.realms.count == 8, state.mapId == "world" else { failSmoke("Incomplete game content") }
             checkAtlasVisibility(state, catalog: catalog)
+            checkWorldZoom(state)
             guard let map = map, let cave = map.entities.first(where: { $0.kind == "dungeon" }) else {
                 failSmoke("World map has no cave entrance")
             }
