@@ -58,7 +58,7 @@ public sealed class GameEngine(World world)
         if (ready is not null) return $"Visit the Shrine of {Lore.Virtues.First(v => v.Id == ready.Virtue).Name} in {ready.City}. Reach 60 virtue and attune your seal.";
         var current = Lore.Realms.FirstOrDefault(r => s.MapId.Contains(r.Id, StringComparison.Ordinal));
         if (current is not null && !s.Flags.Contains($"quest:{current.Id}")) return $"Speak with {current.Elder} in {current.City} to begin the path of {current.Virtue}.";
-        if (current is not null) return $"Recover the {current.Virtue} seal on depth III of {current.Dungeon} [{current.DungeonX}, {current.DungeonY}].";
+        if (current is not null) return $"Recover the {current.Virtue} seal on depth VIII of {current.Dungeon} [{current.DungeonX}, {current.DungeonY}].";
         return "Speak to the elders of the eight cities. A seal lies beneath each dungeon; a virtue lives in each choice.";
     }
 
@@ -105,19 +105,19 @@ public sealed class GameEngine(World world)
                 Say(s, $"Welcome to {map.Entities.First(e => e.Id == entity.Id).Name}. Find the elder in the central square.", "story");
                 break;
             case "dungeon":
-                Enter(s, $"dungeon-{entity.Ref}-1", 3, 3);
-                Say(s, "The surface falls silent behind you. Three depths stand between you and the seal.", "story");
+                EnterDungeon(s, $"dungeon-{entity.Ref}-1", "stairsUp");
+                Say(s, "The surface falls silent behind you. Eight depths stand between you and the seal.", "story");
                 break;
             case "exit": LeaveCity(s, entity.Ref); break;
             case "exitSanctum": Enter(s, "world", 47, 31); break;
-            case "stairsDown": Enter(s, $"dungeon-{map.Realm}-{map.Floor + 1}", 3, 3); break;
+            case "stairsDown": EnterDungeon(s, $"dungeon-{map.Realm}-{map.Floor + 1}", "stairsUp"); break;
             case "stairsUp":
                 if (map.Floor == 1)
                 {
                     var realm = Lore.Realm(map.Realm);
                     Enter(s, "world", realm.DungeonX, realm.DungeonY);
                 }
-                else Enter(s, $"dungeon-{map.Realm}-{map.Floor - 1}", 29, 21);
+                else EnterDungeon(s, $"dungeon-{map.Realm}-{map.Floor - 1}", "stairsDown");
                 break;
             case "elder": Elder(s, Lore.Realm(entity.Ref)); break;
             case "shrine": Shrine(s, Lore.Realm(entity.Ref)); break;
@@ -175,6 +175,12 @@ public sealed class GameEngine(World world)
         Reveal(s);
     }
 
+    private void EnterDungeon(GameState s, string mapId, string staircase)
+    {
+        var target = world.Maps[mapId].Entities.Single(e => e.Kind == staircase);
+        Enter(s, mapId, target.X, target.Y);
+    }
+
     private void LeaveCity(GameState s, string realmId)
     {
         var realm = Lore.Realm(realmId);
@@ -187,7 +193,7 @@ public sealed class GameEngine(World world)
         if (s.Flags.Contains($"quest:{realm.Id}"))
         {
             s.Dialogue = new("The path continues", realm.Elder,
-                $"Your choice has become part of {realm.City}'s story. The seal of {realm.Virtue} waits on the third depth of {realm.Dungeon}, at [{realm.DungeonX}, {realm.DungeonY}] on your atlas. Return it to our shrine; 60 virtue will awaken its light.", []);
+                $"Your choice has become part of {realm.City}'s story. The seal of {realm.Virtue} waits on the eighth depth of {realm.Dungeon}, at [{realm.DungeonX}, {realm.DungeonY}] on your atlas. Return it to our shrine; 60 virtue will awaken its light.", []);
             return;
         }
         s.Dialogue = new($"A lesson in {realm.Virtue}", realm.Elder, realm.Trouble,
@@ -299,7 +305,11 @@ public sealed class GameEngine(World world)
     private void BeginBattle(GameState s, string creatureId, string entityId = "", bool boss = false)
     {
         var creature = Lore.Creature(creatureId);
-        s.Battle = new() { CreatureId = creatureId, EntityId = entityId, Hp = creature.Hp, MaxHp = creature.Hp, Boss = boss };
+        var map = world.Maps[s.MapId];
+        var difficulty = map.Kind == "dungeon" ? map.Floor : 1;
+        s.Battle = new() { CreatureId = creatureId, EntityId = entityId, Hp = creature.Hp * difficulty,
+            MaxHp = creature.Hp * difficulty, Boss = boss, Difficulty = difficulty,
+            GrantsSeal = boss && map.Kind == "dungeon" && map.Floor == 8 };
         s.Bestiary.TryAdd(creatureId, new());
         Say(s, $"{creature.Name} {(boss ? "rises to challenge you" : "bars your way")}. Weakness: {creature.Weakness}.", "combat");
     }
@@ -381,8 +391,8 @@ public sealed class GameEngine(World world)
         var b = s.Battle!;
         var foe = Lore.Creature(b.CreatureId);
         b.Round++; s.Turn++;
-        var damage = Math.Max(2, foe.Attack + Roll(s, 5) - s.Hero.Defense);
-        if (foe.Ability == "fury" && b.Round % 3 == 0) { damage += 5; Say(s, $"{foe.Name} unleashes a furious assault!", "warning"); }
+        var damage = Math.Max(2, (foe.Attack + Roll(s, 5)) * b.Difficulty - s.Hero.Defense);
+        if (foe.Ability == "fury" && b.Round % 3 == 0) { damage += 5 * b.Difficulty; Say(s, $"{foe.Name} unleashes a furious assault!", "warning"); }
         if (b.Chilled > 0) { damage = Math.Max(1, damage * 2 / 3); b.Chilled--; }
         if (guard || b.Ward > 0) damage = Math.Max(1, damage / 2);
         if (b.Ward > 0) b.Ward--;
@@ -403,10 +413,11 @@ public sealed class GameEngine(World world)
         var foe = Lore.Creature(b.CreatureId);
         s.Bestiary[b.CreatureId].Defeated++;
         s.Turn++;
-        s.Hero.Xp += foe.Xp; s.Hero.Gold += foe.Gold;
+        var experience = foe.Xp * b.Difficulty;
+        s.Hero.Xp += experience; s.Hero.Gold += foe.Gold;
         if (b.EntityId.Length > 0) s.Flags.Add($"removed:{b.EntityId}");
-        Say(s, $"{foe.Name} falls. +{foe.Xp} experience, +{foe.Gold} gold.", "loot");
-        if (b.Boss && world.Maps[s.MapId].Realm is { Length: > 0 } realmId && s.Flags.Add($"seal:{realmId}"))
+        Say(s, $"{foe.Name} falls. +{experience} experience, +{foe.Gold} gold.", "loot");
+        if (b.Boss && b.GrantsSeal && world.Maps[s.MapId].Realm is { Length: > 0 } realmId && s.Flags.Add($"seal:{realmId}"))
         {
             var realm = Lore.Realm(realmId);
             AddVirtue(s, realm.Virtue, 20);
@@ -425,7 +436,11 @@ public sealed class GameEngine(World world)
             s.Bestiary[s.Battle.CreatureId].Fled++;
             s.Battle = null;
             var map = world.Maps[s.MapId];
-            if (map.Kind == "dungeon") { s.X = 3; s.Y = 3; }
+            if (map.Kind == "dungeon")
+            {
+                var up = map.Entities.Single(e => e.Kind == "stairsUp");
+                s.X = up.X; s.Y = up.Y;
+            }
             else if (map.Kind == "sanctum") { s.X = 12; s.Y = 21; }
             Tick(s); Say(s, "You retreat to safety. The foe remains for another day.", "muted");
         }
@@ -466,7 +481,7 @@ public sealed class GameEngine(World world)
         }
     }
 
-    private void Reveal(GameState s)
+    internal void Reveal(GameState s)
     {
         var map = world.Maps[s.MapId];
         if (!s.Explored.TryGetValue(s.MapId, out var seen)) { seen = []; s.Explored[s.MapId] = seen; }

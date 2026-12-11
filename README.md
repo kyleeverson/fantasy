@@ -16,6 +16,8 @@ Use **Hide Chronicle** on the main screen (or **View > Show Chronicle**, Command
 
 On Mac, dungeons use a first-person view with a local minimap. Use W/S or the up/down arrows to move forward/back, and A/D or the left/right arrows to turn. Click a nearby minimap tile to interact or move. Stairs with a gold up arrow lead up or back to the surface; blue down arrows lead deeper. Stand on or next to a staircase and interact to use it.
 
+Each dungeon has eight maze levels with single-tile corridors and secret passages disguised as walls. Stairs occupy fixed, seeded positions that vary by level. Guardians wait on levels 4 and 8; the level-8 guardian carries the seal. Dungeon creatures' vitality, attack power (before defense), and experience rewards are multiplied by the dungeon level. The deeper levels are especially demanding: train, improve equipment, and bring ample aether and healing supplies. Existing journeys retain their progress; older dungeon layouts and exploration are reset, and a traveler already underground resumes at that level's up staircase. An automatic backup is kept before an old save is upgraded.
+
 These builds are **ad-hoc signed locally, not Developer ID signed or notarized**. Downloaded copies may be blocked by Gatekeeper. For a build you trust, use macOS System Settings > Privacy & Security > Open Anyway when available. Public distribution should use Developer ID signing and Apple notarization; local signature verification is not a substitute.
 
 Quit Aetheria before replacing it with a newer version. To uninstall, move the app to Trash. Saves are outside the app bundle, so replacing or removing the app preserves your journey.
@@ -116,9 +118,9 @@ The game is turn-based. Nothing moves or attacks while you read or choose a spel
 
 The Veil is unraveling across the Verdant Reach. A wanderer must recover eight seals and awaken their matching virtues before facing the Unmaker at the First Light.
 
-The complete campaign contains a **96 x 76 overworld, eight distinct cities, 24 distinct dungeon floors, a final sanctuary, 23 creature types, eight spells, shops, inns, wells, loot, equipment upgrades, leveling, poison, elemental weaknesses, and a playable ending**. The map art, setting, characters, and writing are original.
+The complete campaign contains a **96 x 76 overworld, eight distinct cities, 64 distinct dungeon floors, a final sanctuary, 23 creature types, eight spells, shops, inns, wells, loot, equipment upgrades, leveling, poison, elemental weaknesses, and a playable ending**. The map art, setting, characters, and writing are original.
 
-| City | Virtue | Three-depth dungeon | Guardian |
+| City | Virtue | Eight-depth dungeon | Guardian |
 |---|---|---|---|
 | Hearthmere | Mercy | The Hollow Root | The Rootwarden |
 | Glasshaven | Candor | The Whispering Vault | The Untrue Echo |

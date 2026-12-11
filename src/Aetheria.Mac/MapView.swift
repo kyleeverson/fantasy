@@ -78,7 +78,7 @@ final class MapView: NSView {
         guard let map = map, let state = state, bounds.width > 0, bounds.height > 0 else { return }
         NSGraphicsContext.current?.imageInterpolation = .none
         NSGraphicsContext.current?.shouldAntialias = false
-        let tiles = map.tiles.map(Array.init)
+        let tiles = map.tiles.map { $0.map { $0 == "%" ? "#" : $0 } }
         if !atlas && map.kind == "dungeon" {
             drawDungeon(map, state, tiles)
             return

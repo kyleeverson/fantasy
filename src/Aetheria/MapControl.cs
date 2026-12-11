@@ -96,7 +96,7 @@ public sealed class MapControl : FrameworkElement
 
     private static void DrawTile(DrawingContext dc, int tx, int ty, int x, int y, GameMap map)
     {
-        var tile = map.Tiles[ty][tx];
+        var tile = map.Tiles[ty][tx] == '%' ? '#' : map.Tiles[ty][tx];
         var n = Noise(tx, ty);
         var dungeon = map.Kind is "dungeon" or "sanctum";
         var snow = map.Kind == "world" ? tx < 27 && ty > 45 : map.Theme == "snow";

@@ -20,9 +20,11 @@ public sealed class GameStore(GameEngine engine, World world, string directory)
         try
         {
             var path = SavePath(id);
-            var state = !reset && File.Exists(path) ? await Read(path) : engine.NewGame(name);
+            var (state, migrated) = !reset && File.Exists(path) ? await Read(path) : (engine.NewGame(name), false);
             if (action is not null) engine.Act(state, action);
             if (reset) Backup(path);
+            if (migrated && !File.Exists(path + ".pre-dungeons-v2.bak"))
+                File.Copy(path, path + ".pre-dungeons-v2.bak");
             await Write(path, state);
             return state;
         }
@@ -35,7 +37,7 @@ public sealed class GameStore(GameEngine engine, World world, string directory)
         await gate.WaitAsync();
         try
         {
-            var state = await Read(source);
+            var (state, _) = await Read(source);
             var destination = SavePath(id);
             Backup(destination);
             await Write(destination, state);
@@ -50,15 +52,18 @@ public sealed class GameStore(GameEngine engine, World world, string directory)
         await Write(destination, state);
     }
 
-    private async Task<GameState> Read(string path)
+    private async Task<(GameState State, bool Migrated)> Read(string path)
     {
         try
         {
             var state = JsonSerializer.Deserialize<GameState>(await File.ReadAllTextAsync(path), JsonOptions)
                 ?? throw new JsonException("The saved journey is empty.");
-            Validate(state);
+            var migrated = state.Version == 1;
+            Validate(state, migrated);
+            if (migrated) MigrateDungeons(state);
+            Validate(state, false);
             if (state.Battle is { } battle) state.Bestiary.TryAdd(battle.CreatureId, new());
-            return state;
+            return (state, migrated);
         }
         catch (JsonException ex)
         {
@@ -66,10 +71,29 @@ public sealed class GameStore(GameEngine engine, World world, string directory)
         }
     }
 
-    private void Validate(GameState state)
+    private void MigrateDungeons(GameState state)
     {
-        if (state.Version != 1 || !world.Maps.TryGetValue(state.MapId ?? "", out var map)
-            || !map.Walkable(state.X, state.Y) || state.Turn < 0
+        var map = world.Maps[state.MapId];
+        if (map.Kind == "dungeon")
+        {
+            if (state.Battle is { Boss: true } battle && map.Floor == 3)
+                battle.GrantsSeal = true;
+            var up = map.Entities.Single(e => e.Kind == "stairsUp");
+            state.X = up.X;
+            state.Y = up.Y;
+        }
+        foreach (var id in state.Explored.Keys.Where(id => id.StartsWith("dungeon-", StringComparison.Ordinal)).ToArray())
+            state.Explored.Remove(id);
+        if (map.Kind == "dungeon") engine.Reveal(state);
+        state.Version = 2;
+    }
+
+    private void Validate(GameState state, bool legacy)
+    {
+        if (state.Version != (legacy ? 1 : 2) || !world.Maps.TryGetValue(state.MapId ?? "", out var map)
+            || (legacy && map.Kind == "dungeon"
+                ? map.Floor > 3 || state.X is < 0 or >= 33 || state.Y is < 0 or >= 25
+                : !map.Walkable(state.X, state.Y)) || state.Turn < 0
             || state.Hero is not { Name: not null, Level: >= 1 and <= 10000, MaxHp: > 0 and <= 1000000, MaxMana: > 0 and <= 1000000 } hero
             || hero.Hp <= 0 || hero.Hp > hero.MaxHp || hero.Mana < 0 || hero.Mana > hero.MaxMana
             || hero.Gold < 0 || hero.Food < 0 || hero.Potions < 0 || hero.Ether < 0
@@ -80,7 +104,8 @@ public sealed class GameStore(GameEngine engine, World world, string directory)
             || state.Messages is null || state.Messages.Any(e => e is null || e.Text is null)
             || state.Bestiary is null || state.Bestiary.Any(e => !Lore.Creatures.Any(c => c.Id == e.Key)
                 || e.Value is null || e.Value.Defeated < 0 || e.Value.Lost < 0 || e.Value.Fled < 0)
-            || state.Battle is { } battle && (battle.Hp <= 0 || battle.MaxHp < battle.Hp || !Lore.Creatures.Any(c => c.Id == battle.CreatureId))
+            || state.Battle is { } battle && (battle.Hp <= 0 || battle.MaxHp < battle.Hp
+                || battle.Difficulty is < 1 or > 8 || !Lore.Creatures.Any(c => c.Id == battle.CreatureId))
             || state.Dialogue is { } dialogue && (dialogue.Title is null || dialogue.Speaker is null || dialogue.Text is null
                 || dialogue.Choices is null || dialogue.Choices.Any(c => c is null || c.Text is null || !DialogueChoices.Contains(c.Id))))
             throw new JsonException("The saved journey contains invalid game data.");

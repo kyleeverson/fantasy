@@ -9,8 +9,14 @@ public sealed class World
         foreach (var realm in Lore.Realms)
         {
             Maps.Add($"city-{realm.Id}", BuildCity(realm));
-            for (var floor = 1; floor <= 3; floor++)
-                Maps.Add($"dungeon-{realm.Id}-{floor}", BuildDungeon(realm, floor));
+            HashSet<Point> previousStairs = [];
+            for (var floor = 1; floor <= 8; floor++)
+            {
+                var dungeon = BuildDungeon(realm, floor, previousStairs);
+                Maps.Add(dungeon.Id, dungeon);
+                previousStairs = dungeon.Entities.Where(e => e.Kind is "stairsUp" or "stairsDown")
+                    .Select(e => new Point(e.X, e.Y)).ToHashSet();
+            }
         }
         Maps.Add("sanctum", BuildSanctum());
     }
@@ -125,29 +131,56 @@ public sealed class World
         return new($"city-{realm.Id}", realm.City, "city", realm.Biome, Rows(grid), entities, realm.Id);
     }
 
-    private static GameMap BuildDungeon(Realm realm, int floor)
+    private static GameMap BuildDungeon(Realm realm, int floor, HashSet<Point> previousStairs)
     {
-        var grid = Grid(33, 25, '#');
-        foreach (var y in new[] { 1, 10, 19 })
-            foreach (var x in new[] { 1, 14, 26 })
-                Rect(grid, x, y, 6, 5, '_');
-        foreach (var y in new[] { 3, 12, 21 }) Road(grid, 3, y, 29, y, '_');
-        foreach (var x in new[] { 3, 16, 29 }) Road(grid, x, 3, x, 21, '_');
-        var variant = (Array.IndexOf(Lore.Realms, realm) + floor) % 3;
-        if (variant == 0) { grid[3][11] = '#'; grid[16][16] = '#'; }
-        if (variant == 1) { grid[12][23] = '#'; grid[8][3] = '#'; }
-        if (variant == 2) { grid[7][29] = '#'; grid[21][10] = '#'; }
+        var grid = Grid(21, 15, '#');
         var random = new Random(1986 + Array.IndexOf(Lore.Realms, realm) * 97 + floor * 31);
-        for (var i = 0; i < 4; i++)
+        var cells = (from y in Enumerable.Range(0, 7).Select(n => n * 2 + 1)
+                     from x in Enumerable.Range(0, 10).Select(n => n * 2 + 1)
+                     select new Point(x, y)).ToList();
+        var start = cells[random.Next(cells.Count)];
+        var visited = new HashSet<Point> { start };
+        var stack = new Stack<Point>();
+        stack.Push(start);
+        grid[start.Y][start.X] = '_';
+        Point[] directions = [new(0, -2), new(2, 0), new(0, 2), new(-2, 0)];
+        while (stack.TryPeek(out var current))
         {
-            var x = random.Next(2, 27);
-            var y = random.Next(2, 20);
-            Rect(grid, x, y, random.Next(3, 6), 3, '_');
-            var spine = new[] { 3, 16, 29 }.MinBy(value => Math.Abs(value - x));
-            Road(grid, x, y + 1, spine, y + 1, '_');
+            var options = directions.Select(d => new Point(current.X + d.X, current.Y + d.Y))
+                .Where(p => p.X > 0 && p.X < 20 && p.Y > 0 && p.Y < 14 && !visited.Contains(p)).ToArray();
+            if (options.Length == 0) { stack.Pop(); continue; }
+            var next = options[random.Next(options.Length)];
+            grid[(current.Y + next.Y) / 2][(current.X + next.X) / 2] = '_';
+            grid[next.Y][next.X] = '_';
+            visited.Add(next);
+            stack.Push(next);
         }
-        grid[3][3] = '<';
-        if (floor < 3) grid[21][29] = '>';
+        var candidates = cells.Where(p => !previousStairs.Contains(p)).ToArray();
+        var up = candidates[random.Next(candidates.Length)];
+        var previous = new Dictionary<Point, Point>();
+        var distances = new Dictionary<Point, int> { [up] = 0 };
+        var queue = new Queue<Point>();
+        queue.Enqueue(up);
+        Point[] steps = [new(0, -1), new(1, 0), new(0, 1), new(-1, 0)];
+        while (queue.TryDequeue(out var point))
+            foreach (var step in steps)
+            {
+                var next = new Point(point.X + step.X, point.Y + step.Y);
+                if (next.X < 0 || next.X >= 21 || next.Y < 0 || next.Y >= 15
+                    || grid[next.Y][next.X] == '#' || distances.ContainsKey(next)) continue;
+                previous[next] = point;
+                distances[next] = distances[point] + 1;
+                queue.Enqueue(next);
+            }
+        var end = candidates.Where(p => p != up).MaxBy(p => distances[p])!;
+        var path = new List<Point>();
+        for (var p = end; p != up; p = previous[p]) path.Add(p);
+        path.Reverse();
+        var passages = path.Where(p => p.X % 2 != p.Y % 2).ToArray();
+        foreach (var passage in new[] { passages[passages.Length / 3], passages[passages.Length * 2 / 3] })
+            grid[passage.Y][passage.X] = '%';
+        grid[up.Y][up.X] = '<';
+        if (floor < 8) grid[end.Y][end.X] = '>';
         string[] pool = realm.Id switch
         {
             "hearth" or "moss" => ["rat", "wolf", "spider", "troll"],
@@ -160,15 +193,23 @@ public sealed class World
             _ => ["rat", "wolf", "spider", "troll"]
         };
         var id = $"dungeon-{realm.Id}-{floor}";
+        var bossPoint = floor == 8 ? end : path.Where(p => p.X % 2 == 1 && p.Y % 2 == 1)
+            .Skip(path.Count / 4).FirstOrDefault() ?? end;
+        var occupied = new HashSet<Point> { up, end };
+        if (floor is 4 or 8) occupied.Add(bossPoint);
+        var available = cells.Where(p => !occupied.Contains(p)
+                && Math.Abs(p.X - up.X) + Math.Abs(p.Y - up.Y) >= 4
+                && Math.Abs(p.X - end.X) + Math.Abs(p.Y - end.Y) >= 4)
+            .OrderBy(_ => random.Next()).ToArray();
         List<Entity> entities =
         [
-            new($"{id}-up", "stairsUp", floor == 1 ? "Return to the surface" : "Ascend", 3, 3, realm.Id),
-            new($"{id}-chest", "chest", "Ancient coffer", 16, 4, realm.Id),
-            new($"{id}-foe-a", "monster", Lore.Creature(pool[floor - 1]).Name, 16, 12, pool[floor - 1]),
-            new($"{id}-foe-b", "monster", Lore.Creature(pool[floor]).Name, 29, 12, pool[floor])
+            new($"{id}-up", "stairsUp", floor == 1 ? "Return to the surface" : "Ascend", up.X, up.Y, realm.Id),
+            new($"{id}-chest", "chest", "Ancient coffer", available[0].X, available[0].Y, realm.Id),
+            new($"{id}-foe-a", "monster", Lore.Creature(pool[(floor - 1) % pool.Length]).Name, available[1].X, available[1].Y, pool[(floor - 1) % pool.Length]),
+            new($"{id}-foe-b", "monster", Lore.Creature(pool[floor % pool.Length]).Name, available[2].X, available[2].Y, pool[floor % pool.Length])
         ];
-        if (floor < 3) entities.Add(new($"{id}-down", "stairsDown", "Descend deeper", 29, 21, realm.Id));
-        else entities.Add(new($"{id}-boss", "boss", Lore.Creature(realm.Boss).Name, 29, 21, realm.Boss));
+        if (floor < 8) entities.Add(new($"{id}-down", "stairsDown", "Descend deeper", end.X, end.Y, realm.Id));
+        if (floor is 4 or 8) entities.Add(new($"{id}-boss", "boss", Lore.Creature(realm.Boss).Name, bossPoint.X, bossPoint.Y, realm.Boss));
         return new(id, realm.Dungeon, "dungeon", realm.Biome, Rows(grid), entities, realm.Id, floor);
     }
 

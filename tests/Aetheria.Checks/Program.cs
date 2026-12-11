@@ -23,21 +23,58 @@ void Action(GameState state, string command, string target = "", string choice =
     engine.Act(state, new(command, Target: target, Choice: choice));
 void Choose(GameState state, string choice) => Action(state, "choose", choice: choice);
 
-Test("All 34 maps and every interactive location are reachable", () =>
+Test("All 74 maps and every interactive location are reachable", () =>
 {
-    Check(world.Maps.Count == 34, "One overworld, eight cities, 24 dungeon floors, and a final sanctuary");
+    Check(world.Maps.Count == 74, "One overworld, eight cities, 64 dungeon floors, and a final sanctuary");
     foreach (var map in world.Maps.Values)
     {
         Check(map.Tiles.All(row => row.Length == map.Width), $"{map.Id} is rectangular");
-        var start = map.Kind switch { "world" => new Point(48, 39), "city" => new(15, 22), "sanctum" => new(12, 21), _ => new(3, 3) };
+        var up = map.Entities.FirstOrDefault(e => e.Kind == "stairsUp");
+        var start = map.Kind switch { "world" => new Point(48, 39), "city" => new(15, 22), "sanctum" => new(12, 21), _ => new(up!.X, up.Y) };
         var seen = Reachable(map, start);
         foreach (var entity in map.Entities)
             Check(seen.Contains(new(entity.X, entity.Y)), $"{map.Id}: {entity.Name} is reachable");
     }
-    Check(world.Maps.Values.Where(m => m.Kind == "dungeon").Select(m => string.Join("", m.Tiles)).Distinct().Count() == 24,
-        "All 24 dungeon floor layouts are distinct");
+    Check(world.Maps.Values.Where(m => m.Kind == "dungeon").Select(m => string.Join("", m.Tiles)).Distinct().Count() == 64,
+        "All 64 dungeon floor layouts are distinct");
     Check(world.Maps.Values.Where(m => m.Kind == "city").Select(m => string.Join("", m.Tiles)).Distinct().Count() == 8,
         "All eight city layouts are distinct");
+});
+
+Test("Dungeon stairs, bosses, narrow passages and secret walls", () =>
+{
+    var rebuilt = new World();
+    foreach (var realm in Lore.Realms)
+    {
+        var previousStairs = new HashSet<Point>();
+        for (var depth = 1; depth <= 8; depth++)
+        {
+            var map = world.Maps[$"dungeon-{realm.Id}-{depth}"];
+            Check(map.Tiles.SequenceEqual(rebuilt.Maps[map.Id].Tiles) && map.Entities.SequenceEqual(rebuilt.Maps[map.Id].Entities),
+                $"{map.Id}: layout and entities remain fixed across restarts");
+            var up = map.Entities.Single(e => e.Kind == "stairsUp");
+            var down = map.Entities.SingleOrDefault(e => e.Kind == "stairsDown");
+            Check((down is not null) == (depth < 8), $"{map.Id}: only the final floor has no down staircase");
+            Check(map.Entities.Count(e => e.Kind == "boss") == (depth is 4 or 8 ? 1 : 0), $"{map.Id}: bosses appear only on floors 4 and 8");
+            var stairs = map.Entities.Where(e => e.Kind is "stairsUp" or "stairsDown").Select(e => new Point(e.X, e.Y)).ToHashSet();
+            Check(!stairs.Overlaps(previousStairs) && stairs.Count == (depth < 8 ? 2 : 1), $"{map.Id}: stair positions differ from the previous floor");
+            previousStairs = stairs;
+            for (var y = 0; y < map.Height - 1; y++)
+                for (var x = 0; x < map.Width - 1; x++)
+                    Check(!(map.Walkable(x, y) && map.Walkable(x + 1, y) && map.Walkable(x, y + 1) && map.Walkable(x + 1, y + 1)),
+                        $"{map.Id}: corridors are one tile wide");
+            var goal = down is null ? map.Entities.Single(e => e.Kind == "boss") : down;
+            var route = Path(map, new(up.X, up.Y), new(goal.X, goal.Y));
+            Check(route.Any(p => map.Tiles[p.Y][p.X] == '%'), $"{map.Id}: progress requires a hidden wall");
+            var secret = route.First(p => map.Tiles[p.Y][p.X] == '%');
+            var routeIndex = route.IndexOf(secret);
+            var before = routeIndex == 0 ? new Point(up.X, up.Y) : route[routeIndex - 1];
+            var state = engine.NewGame();
+            Place(state, map.Id, before.X, before.Y);
+            engine.Act(state, new("move", secret.X - before.X, secret.Y - before.Y));
+            Check(state.X == secret.X && state.Y == secret.Y, $"{map.Id}: secret walls can be walked through");
+        }
+    }
 });
 
 Test("New game, name sanitization, movement, and adjacent interaction", () =>
@@ -133,12 +170,37 @@ Test("Combat, weakness, regeneration, guarding, and spell restrictions", () =>
     Check(s.Hero.Mana == 10, "Offensive spells outside battle cost nothing");
 });
 
+Test("Dungeon combat scales vitality, damage and experience by floor", () =>
+{
+    foreach (var depth in new[] { 1, 4, 8 })
+    {
+        var map = world.Maps[$"dungeon-hearth-{depth}"];
+        var entity = map.Entities.Single(e => e.Kind == (depth == 1 ? "monster" : "boss") && (depth != 1 || e.Id.EndsWith("-foe-a")));
+        var creature = Lore.Creature(entity.Ref);
+        var s = engine.NewGame();
+        s.Hero.MaxHp = s.Hero.Hp = 10000;
+        Place(s, map.Id, entity.X, entity.Y);
+        Action(s, "interact", entity.Id);
+        Check(s.Battle is { } battle && battle.Difficulty == depth && battle.Hp == creature.Hp * depth && battle.MaxHp == creature.Hp * depth,
+            $"Floor {depth}: vitality and difficulty scale exactly");
+        s.RandomState = 1;
+        Action(s, "guard");
+        var expected = Math.Max(1, Math.Max(2, (creature.Attack + 4) * depth - s.Hero.Defense) / 2);
+        Check(s.Hero.Hp == 10000 - expected, $"Floor {depth}: enemy damage scales before defense and guarding");
+        s.Battle!.Hp = 1;
+        Action(s, "attack");
+        Check(s.Messages.Any(m => m.Text.Contains($"+{creature.Xp * depth} experience")), $"Floor {depth}: experience scales exactly");
+        Check(s.Flags.Contains("seal:hearth") == (depth == 8), $"Floor {depth}: only the final guardian grants the seal");
+    }
+});
+
 Test("Bestiary records encounters and battle outcomes", () =>
 {
     var s = engine.NewGame();
     void Encounter()
     {
-        Place(s, "dungeon-hearth-1", 16, 11);
+        var foe = world.Maps["dungeon-hearth-1"].Entities.Single(e => e.Id == "dungeon-hearth-1-foe-a");
+        Place(s, "dungeon-hearth-1", foe.X, foe.Y);
         Action(s, "interact", "dungeon-hearth-1-foe-a");
         Check(s.Battle?.CreatureId == "rat", "Encounter begins against the expected creature");
     }
@@ -189,7 +251,8 @@ Test("Frost, wards, poison, consumables, and defeat", () =>
 Test("Loot, shops, wells, resting, and empty-pack safety", () =>
 {
     var s = engine.NewGame();
-    Place(s, "dungeon-hearth-1", 16, 3);
+    var chest = world.Maps["dungeon-hearth-1"].Entities.Single(e => e.Kind == "chest");
+    Place(s, "dungeon-hearth-1", chest.X, chest.Y);
     Action(s, "interact", "dungeon-hearth-1-chest");
     var gold = s.Hero.Gold;
     Action(s, "interact", "dungeon-hearth-1-chest");
@@ -284,13 +347,18 @@ Test("Desktop save import/export preserves web journeys and protects existing pr
         legacy.Battle = new() { CreatureId = "wolf", Hp = 12, MaxHp = 22, EntityId = "dungeon-hearth-2-foe-a" };
         legacy.Explored[legacy.MapId] = [3 * 33 + 3];
         var oldSave = JsonSerializer.SerializeToNode(legacy, options)!.AsObject();
+        oldSave["version"] = 1;
         oldSave.Remove("bestiary");
         File.WriteAllText(source, oldSave.ToJsonString());
         var imported = store.Import(id, source).GetAwaiter().GetResult();
         Check(imported.Hero.Name == "Web traveler" && imported.MapId == legacy.MapId, "The original web JSON format imports to the desktop");
         Check(imported.Hero.Weapon == 1 && imported.Hero.Virtues["mercy"] == 60 && imported.Flags.Contains("quest:hearth"),
             "Equipment, virtues, and quest flags survive migration");
-        Check(imported.Battle?.Hp == 12 && imported.Battle.EntityId == legacy.Battle.EntityId, "A battle can resume after import");
+        Check(imported.Version == 2 && imported.Battle?.Hp == 12 && imported.Battle.EntityId == legacy.Battle.EntityId,
+            "A legacy battle can resume after migration");
+        var migratedUp = world.Maps[legacy.MapId].Entities.Single(e => e.Kind == "stairsUp");
+        Check(imported.X == migratedUp.X && imported.Y == migratedUp.Y && imported.Explored.ContainsKey(legacy.MapId),
+            "Legacy dungeon position and exploration migrate safely");
         Check(imported.Bestiary.Count == 1 && imported.Bestiary.ContainsKey("wolf"), "Legacy active battles are discovered without inventing outcomes");
         Check(JsonSerializer.Deserialize<GameState>(File.ReadAllText(store.SavePath(id) + ".bak"), options)!.Hero.Name == "Desktop traveler",
             "Import backs up the replaced journey");
@@ -329,6 +397,35 @@ Test("Desktop save import/export preserves web journeys and protects existing pr
     }
 });
 
+Test("Automatic migration backs up legacy saves and preserves an active guardian", () =>
+{
+    var directory = System.IO.Path.Combine(System.IO.Path.GetTempPath(), $"aetheria-v1-{Guid.NewGuid():N}");
+    Directory.CreateDirectory(directory);
+    var store = new GameStore(engine, world, directory);
+    var id = Guid.NewGuid();
+    var options = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+    try
+    {
+        var legacy = engine.NewGame("Legacy");
+        legacy.Version = 1;
+        Place(legacy, "dungeon-hearth-3", 29, 21);
+        legacy.Hero.Level = 10;
+        legacy.Battle = new() { CreatureId = "rootwarden", EntityId = "dungeon-hearth-3-boss", Hp = 1, MaxHp = 76, Boss = true };
+        var original = JsonSerializer.Serialize(legacy, options);
+        File.WriteAllText(store.SavePath(id), original);
+        var migrated = store.Execute(id).GetAwaiter().GetResult();
+        Check(File.ReadAllText(store.SavePath(id) + ".pre-dungeons-v2.bak") == original, "The original save is backed up before automatic migration");
+        Check(migrated.Battle is { Difficulty: 1, GrantsSeal: true }, "An active legacy guardian retains its original strength and reward");
+        var finished = store.Execute(id, new("attack")).GetAwaiter().GetResult();
+        Check(finished.Flags.Contains("seal:hearth"), "Winning the legacy guardian still grants the seal");
+    }
+    finally
+    {
+        foreach (var file in Directory.GetFiles(directory)) File.Delete(file);
+        Directory.Delete(directory);
+    }
+});
+
 Test("A complete campaign is winnable using only legal game actions", () =>
 {
     var s = engine.NewGame("Dawn");
@@ -339,21 +436,31 @@ Test("A complete campaign is winnable using only legal game actions", () =>
         while (s.Battle is not null)
         {
             if (++limit > 150) throw new Exception("Battle did not terminate");
-            if (s.Hero.Hp < Math.Min(s.Hero.MaxHp - 10, 25))
+            var battleMap = s.MapId;
+            var foe = Lore.Creature(s.Battle.CreatureId);
+            var worstDamage = Math.Max(2, (foe.Attack + 4) * s.Battle.Difficulty - s.Hero.Defense)
+                + (foe.Ability == "fury" ? 5 * s.Battle.Difficulty : 0)
+                + (s.Hero.Poisoned ? 2 : 0);
+            var protectedDamage = s.Battle.Ward > 0 ? worstDamage / 2 + 2 : worstDamage;
+            if (worstDamage > 25 && s.Battle.Ward == 0 && s.Hero.Level >= 2 && s.Hero.Mana >= 4
+                && s.Hero.Hp > worstDamage / 2 + 3) Action(s, "cast", "ward");
+            else if (s.Hero.Hp <= protectedDamage + 15 || s.Hero.Hp < s.Hero.MaxHp / 2)
             {
-                if (s.Hero.Potions > 0) Action(s, "potion");
-                else if (s.Hero.Mana >= 4) Action(s, "cast", "mend");
+                if (s.Hero.Mana >= 4) Action(s, "cast", "mend");
+                else if (s.Hero.Potions > 0) Action(s, "potion");
                 else Action(s, "attack");
             }
+            else if (s.Hero.Mana < 8 && s.Hero.Ether > 0) Action(s, "potion", "ether");
             else
             {
-                var foe = Lore.Creature(s.Battle.CreatureId);
                 var spell = foe.Weakness switch { "fire" => "ember", "frost" when s.Hero.Level >= 2 => "frost", "radiant" when s.Hero.Level >= 3 => "sunlance", _ => "ember" };
                 var definition = Lore.Spells.First(p => p.Id == spell);
                 if (s.Hero.Mana < definition.Cost && s.Hero.Ether > 0) Action(s, "potion", "ether");
                 else if (s.Hero.Mana >= definition.Cost && s.Hero.Attack < 25) Action(s, "cast", spell);
                 else Action(s, "attack");
             }
+            if (s.MapId != battleMap)
+                throw new Exception($"Defeated by {foe.Name} on {battleMap}: level {s.Hero.Level}, potions {s.Hero.Potions}, aether {s.Hero.Ether}. {string.Join(" | ", s.Messages.TakeLast(8).Select(m => m.Text))}");
             if (s.Messages.Last().Text.StartsWith("Sister Elowen finds")) defeats++;
         }
     }
@@ -364,12 +471,18 @@ Test("A complete campaign is winnable using only legal game actions", () =>
         while (s.X != x || s.Y != y)
         {
             if (++limit > 2000) throw new Exception($"Path did not terminate in {mapId}");
+            if (world.Maps[s.MapId].Kind == "dungeon")
+            {
+                if (s.Hero.Poisoned && s.Hero.Potions > 0) Action(s, "potion");
+                while (s.Hero.Hp < s.Hero.MaxHp * 3 / 4 && s.Hero.Mana >= 4) Action(s, "cast", "mend");
+                if (s.Hero.Mana < 16 && s.Hero.Ether > 0) Action(s, "potion", "ether");
+            }
             var route = Path(world.Maps[s.MapId], new(s.X, s.Y), new(x, y));
             if (route.Count == 0) throw new Exception($"No route to {x},{y} in {s.MapId}");
             var next = route[0];
             engine.Act(s, new("move", next.X - s.X, next.Y - s.Y));
             Fight();
-            Check(s.MapId == mapId, "Campaign did not require rescue");
+            Check(s.MapId == mapId, $"Campaign did not require rescue in {mapId} at level {s.Hero.Level}, targeting {x},{y}");
         }
     }
     void Use(string entityId)
@@ -378,6 +491,37 @@ Test("A complete campaign is winnable using only legal game actions", () =>
         Walk(e.X, e.Y);
         Action(s, "interact", entityId);
         Fight();
+    }
+    // Train and stock supplies on the surface before attempting eightfold guardians.
+    var overworld = world.Maps["world"];
+    var training = (from y in Enumerable.Range(1, overworld.Height - 2)
+                    from x in Enumerable.Range(1, overworld.Width - 2)
+                    where overworld.Tiles[y][x] is '.' or 't' or ',' or '*'
+                        && overworld.Tiles[y][x + 1] is '.' or 't' or ',' or '*'
+                        && !overworld.Entities.Any(e => Math.Abs(e.X - x) + Math.Abs(e.Y - y) < 3)
+                    orderby Math.Abs(x - s.X) + Math.Abs(y - s.Y)
+                    select new Point(x, y)).First();
+    Walk(training.X, training.Y);
+    var trainingTurns = 0;
+    while (s.Hero.Level < 35)
+    {
+        if (++trainingTurns > 50000) throw new Exception("Surface training did not reach level 35");
+        if (s.Hero.Food < 6)
+        {
+            Walk(48, 38); Action(s, "interact", "gate-hearth");
+            while (s.Hero.Food < 100)
+            {
+                Use("merchant-hearth");
+                if (s.Hero.Gold < 12) { Action(s, "close"); break; }
+                Choose(s, "buy:food");
+            }
+            Use("inn-hearth"); if (s.Hero.Gold >= 10) Choose(s, "inn"); else Action(s, "close");
+            Use("exit-hearth"); Walk(training.X, training.Y);
+        }
+        if ((s.Hero.Hp < s.Hero.MaxHp * 3 / 4 || s.Hero.Mana < s.Hero.MaxMana / 2 || s.Hero.Poisoned) && s.Hero.Food >= 3)
+            Action(s, "camp");
+        var target = s.X == training.X ? training.X + 1 : training.X;
+        Walk(target, training.Y);
     }
     foreach (var realm in Lore.Realms)
     {
@@ -392,20 +536,24 @@ Test("A complete campaign is winnable using only legal game actions", () =>
         Use($"merchant-{realm.Id}");
         if (s.Hero.Food < 20 && s.Hero.Gold >= 12) Choose(s, "buy:food");
         else Action(s, "close");
+        while (s.Hero.Ether < 12 && s.Hero.Gold >= 22)
+        {
+            Use($"merchant-{realm.Id}"); Choose(s, "buy:ether");
+        }
         Use($"inn-{realm.Id}"); Choose(s, "inn");
         Use($"exit-{realm.Id}");
         Walk(realm.DungeonX, realm.DungeonY); Action(s, "interact", $"cave-{realm.Id}");
-        for (var depth = 1; depth <= 3; depth++)
+        for (var depth = 1; depth <= 8; depth++)
         {
             var id = $"dungeon-{realm.Id}-{depth}";
             Use($"{id}-chest");
             Use($"{id}-foe-a");
             Use($"{id}-foe-b");
-            if (depth < 3) Use($"{id}-down");
-            else Use($"{id}-boss");
+            if (depth is 4 or 8) Use($"{id}-boss");
+            if (depth < 8) Use($"{id}-down");
         }
         Check(s.Flags.Contains($"seal:{realm.Id}"), $"{realm.City}: guardian drops its seal");
-        for (var depth = 3; depth >= 1; depth--) Use($"dungeon-{realm.Id}-{depth}-up");
+        for (var depth = 8; depth >= 1; depth--) Use($"dungeon-{realm.Id}-{depth}-up");
         Walk(realm.X, realm.Y); Action(s, "interact", $"gate-{realm.Id}");
         Use($"shrine-{realm.Id}"); Choose(s, $"attune:{realm.Id}");
         Check(s.Flags.Contains($"attuned:{realm.Id}"), $"{realm.City}: virtue awakens");

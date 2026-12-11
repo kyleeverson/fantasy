@@ -272,6 +272,9 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var catalog: Catalog?
     private var smoke = CommandLine.arguments.contains("--smoke-test")
     private var smokeStep = 0
+    private var smokeDungeonOrigin = (x: 0, y: 0)
+    private var smokeDungeonFacing: DungeonDirection = .north
+    private var smokeDown = (x: 0, y: 0)
     private var smokePanels: Set<String> = []
     private var smokeDirectory: URL?
     private var saveDirectory: URL!
@@ -513,7 +516,13 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 case .success(let response):
                     if let nextMap = response.map, nextMap.kind == "dungeon",
                        (map?.id != nextMap.id || ["load", "import", "new"].contains(command.operation)), let next = response.state {
-                        mapView.facing = next.y > nextMap.height / 2 ? .north : .south
+                        let tiles = nextMap.tiles.map(Array.init)
+                        mapView.facing = [DungeonDirection.south, .east, .north, .west].first { direction in
+                            let step = direction.vector
+                            let x = next.x + step.x, y = next.y + step.y
+                            return x >= 0 && y >= 0 && x < nextMap.width && y < nextMap.height
+                                && !["#", "H", "~", "^", "%"].contains(tiles[y][x])
+                        } ?? .north
                     }
                     state = response.state
                     map = response.map
@@ -809,7 +818,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
             for (heading, body) in [
                 ("Walk the Reach", "WASD or arrows: move. In dungeons, W/S or up/down move forward/back; A/D or left/right turn. E: enter, speak, loot, stairs or shrine while on or next to it. Click a nearby tile or dungeon minimap to interact. R: camp for 3 rations. M: atlas. J: chronicle. C: spells. B: bestiary. V: virtues. 1/2: draught/vial. Escape closes field notes. F5 or Command+R reloads."),
                 ("Face the dark", "Space/E: strike. G: guard and recover 3 aether. F: retreat. Every attack, spell or potion gives the enemy a turn. Matching elemental weaknesses deals 50% more damage. Fire suppresses regeneration; frost weakens two attacks. Aether spark never costs mana."),
-                ("The Eightfold Path", "Visit every city elder, choose a lesson, and recover the seal on each dungeon's third depth. With a seal and at least 60 of its virtue, meditate at the city's shrine. All eight awakenings open the First Light at [47, 30]. Defeat the Unmaker, then interact with the Heart."),
+                ("The Eightfold Path", "Visit every city elder, choose a lesson, and recover the seal on each dungeon's eighth depth. With a seal and at least 60 of its virtue, meditate at the city's shrine. All eight awakenings open the First Light at [47, 30]. Defeat the Unmaker, then interact with the Heart."),
                 ("Stay a little longer", "Roads prevent random encounters. Camping above ground restores half your health and mana and cures poison. Inns restore you for 10 gold. Wells restore 8 aether daily. Defeat returns you to Hearthmere with seals, virtues and upgrades intact, costing at most 12 gold."),
                 ("Your first steps", "Press E to enter Hearthmere. Walk north to Sister Elowen in the central square. Stock up, then visit the Hollow Root at [56, 44]. Its guardian is weak to fire."),
                 ("Your journey", "Every action autosaves in ~/Library/Application Support/Aetheria/saves. Command+N: new; Command+O: import; Command+Shift+S: export. Windows and original web saves are compatible. Import and starting over preserve a .bak backup. Save failures pause gameplay; use Journey > Reload to retry.")
@@ -1090,6 +1099,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
                     failSmoke("Exported journey is not a JSON object")
                 }
                 journey["mapId"] = "dungeon-hearth-1"
+                journey["version"] = 1
                 journey["x"] = 3
                 journey["y"] = 4
                 journey["explored"] = ["dungeon-hearth-1": Array(0..<(33 * 25))]
@@ -1104,10 +1114,13 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
                   let down = map.entities.first(where: { $0.kind == "stairsDown" }) else {
                 failSmoke("Dungeon stairways are missing")
             }
-            guard mapView.facing == .south,
+            guard state.x == up.x, state.y == up.y,
                   directionButtons.map({ $0.attributedTitle.string }) == ["Forward", "Turn Left", "Back", "Turn Right"] else {
                 failSmoke("Dungeon navigation did not activate")
             }
+            smokeDungeonOrigin = (state.x, state.y)
+            smokeDungeonFacing = mapView.facing
+            smokeDown = (down.x, down.y)
             let originalFrame = window.frame
             window.setContentSize(NSSize(width: 940, height: 640))
             window.contentView?.layoutSubtreeIfNeeded()
@@ -1117,32 +1130,42 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
             window.setFrame(originalFrame, display: true)
             window.contentView?.layoutSubtreeIfNeeded()
             saveSmokeSnapshot(mapView, suffix: "-dungeon")
-            mapView.facing = .north
-            mapView.needsDisplay = true
-            saveSmokeSnapshot(mapView, suffix: "-stairs-up")
-            let downPreview = GameState(hero: state.hero, mapId: map.id, x: down.x, y: down.y - 1,
-                                        turn: state.turn, day: state.day, battle: state.battle,
-                                        bestiary: state.bestiary, dialogue: state.dialogue, flags: state.flags,
-                                        explored: state.explored, journal: state.journal, messages: state.messages, won: state.won)
-            guard abs(up.x - state.x) + abs(up.y - state.y) <= 1 else { failSmoke("Up stairs preview is misplaced") }
-            mapView.facing = .south
-            mapView.state = downPreview
-            mapView.needsDisplay = true
-            saveSmokeSnapshot(mapView, suffix: "-stairs-down")
+            let tiles = map.tiles.map(Array.init)
+            var explored = state.explored
+            explored[map.id] = Set(0..<(map.width * map.height))
+            for (stair, suffix) in [(up, "-stairs-up"), (down, "-stairs-down")] {
+                guard let direction = [DungeonDirection.north, .east, .south, .west].first(where: {
+                    let v = $0.vector
+                    let x = stair.x - v.x, y = stair.y - v.y
+                    return x >= 0 && y >= 0 && x < map.width && y < map.height && tiles[y][x] == "_"
+                }) else { failSmoke("Stair has no visible approach") }
+                let v = direction.vector
+                mapView.facing = direction
+                mapView.state = GameState(hero: state.hero, mapId: map.id, x: stair.x - v.x, y: stair.y - v.y,
+                                          turn: state.turn, day: state.day, battle: state.battle,
+                                          bestiary: state.bestiary, dialogue: state.dialogue, flags: state.flags,
+                                          explored: explored, journal: state.journal, messages: state.messages, won: state.won)
+                mapView.needsDisplay = true
+                saveSmokeSnapshot(mapView, suffix: suffix)
+            }
             mapView.state = state
+            mapView.facing = smokeDungeonFacing
             mapView.needsDisplay = true
             navigate("west")
-            guard mapView.facing == .east, coordinates.stringValue.contains("Facing East") else { failSmoke("Dungeon turning failed") }
+            guard mapView.facing == smokeDungeonFacing.turned(-1) else { failSmoke("Dungeon turning failed") }
+            navigate("east")
+            guard mapView.facing == smokeDungeonFacing else { failSmoke("Dungeon turning did not return to the original direction") }
             smokeStep = 32
             navigate("north")
         case 32:
-            guard state.x == 4, state.y == 4, mapView.facing == .east else { failSmoke("Forward movement did not follow facing") }
+            let step = smokeDungeonFacing.vector
+            guard state.x == smokeDungeonOrigin.x + step.x, state.y == smokeDungeonOrigin.y + step.y else {
+                failSmoke("Forward movement did not follow facing")
+            }
             smokeStep = 33
             navigate("south")
         case 33:
-            guard state.x == 3, state.y == 4 else { failSmoke("Backward movement did not reverse facing") }
-            navigate("west")
-            guard mapView.facing == .north else { failSmoke("Turning north failed") }
+            guard state.x == smokeDungeonOrigin.x, state.y == smokeDungeonOrigin.y else { failSmoke("Backward movement did not reverse facing") }
             smokeStep = 34
             act(GameAction(command: "interact"))
         case 34:
@@ -1154,26 +1177,28 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 guard var journey = try JSONSerialization.jsonObject(with: Data(contentsOf: fixture)) as? [String: Any] else {
                     failSmoke("Dungeon fixture is not a JSON object")
                 }
-                journey["x"] = 29
-                journey["y"] = 20
+                journey["version"] = 2
+                journey["x"] = smokeDown.x
+                journey["y"] = smokeDown.y
                 try JSONSerialization.data(withJSONObject: journey).write(to: fixture)
                 smokeStep = 35
                 request(Request(operation: "import", path: fixture.path))
             } catch { failSmoke(error.localizedDescription) }
         case 35:
-            guard mapView.facing == .north, let down = map?.entities.first(where: { $0.kind == "stairsDown" }) else {
-                failSmoke("Dungeon import did not set the correct facing")
+            guard let down = map?.entities.first(where: { $0.kind == "stairsDown" }) else {
+                failSmoke("Dungeon import did not restore stairs")
             }
             smokeStep = 36
             selectTile(down.x, down.y)
         case 36:
-            guard state.mapId == "dungeon-hearth-2", state.x == 3, state.y == 3, mapView.facing == .south else {
+            guard state.mapId == "dungeon-hearth-2", let up = map?.entities.first(where: { $0.kind == "stairsUp" }),
+                  state.x == up.x, state.y == up.y else {
                 failSmoke("Descending did not restore the dungeon view")
             }
             smokeStep = 37
             act(GameAction(command: "interact"))
         case 37:
-            guard state.mapId == "dungeon-hearth-1", state.x == 29, state.y == 21, mapView.facing == .north else {
+            guard state.mapId == "dungeon-hearth-1", state.x == smokeDown.x, state.y == smokeDown.y else {
                 failSmoke("Ascending did not restore the dungeon view")
             }
             engine?.stop()

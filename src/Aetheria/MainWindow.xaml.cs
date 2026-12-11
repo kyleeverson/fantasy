@@ -145,7 +145,7 @@ public partial class MainWindow : Window
         EtherButton.Content = $"Aether vial  [2]     × {h.Ether}";
         PoisonText.Visibility = h.Poisoned ? Visibility.Visible : Visibility.Collapsed;
         MapTitle.Text = map.Name;
-        MapSubtitle.Text = map.Kind switch { "world" => "AETHERIA / THE KNOWN WORLD", "city" => "A LIGHT ALONG THE ROAD", "dungeon" => $"BENEATH THE REACH / DEPTH {map.Floor} OF 3", _ => "THE HEART OF AETHERIA" };
+        MapSubtitle.Text = map.Kind switch { "world" => "AETHERIA / THE KNOWN WORLD", "city" => "A LIGHT ALONG THE ROAD", "dungeon" => $"BENEATH THE REACH / DEPTH {map.Floor} OF 8", _ => "THE HEART OF AETHERIA" };
         TimeText.Text = $"Day {state.Day} · {new[] { "First light", "High sun", "Golden hour", "Starlight" }[state.Turn % 120 / 30]}";
         var nearby = map.Entities.Where(e => !state.Flags.Contains($"removed:{e.Id}") && Math.Abs(e.X - state.X) + Math.Abs(e.Y - state.Y) <= 1)
             .OrderBy(e => Math.Abs(e.X - state.X) + Math.Abs(e.Y - state.Y)).FirstOrDefault();
@@ -375,7 +375,7 @@ public partial class MainWindow : Window
         {
             ("Walk the Reach", "WASD / arrow keys: move one tile. E: enter, speak, loot, use stairs while on or beside the object. R: camp for 3 rations. M: atlas. J: chronicle. C: spells. B: bestiary. V: virtue path. 1 / 2: healing draught / aether vial. F1: this guide. F5: reload the saved journey. You can also click a nearby tile to walk toward it."),
             ("Face the dark", "Space / E: strike. G: guard and recover 3 aether. F: retreat. C: choose a spell. Each attack, guard, spell, or potion gives your opponent a turn. Nothing moves while you read or think. Fire stops regeneration for one turn, frost weakens two enemy attacks, and matching a weakness deals 50% more damage. Aether spark never costs mana."),
-            ("The Eightfold Path", "Visit every city elder, make a choice, and recover the corresponding seal on a dungeon's third depth. With a seal and at least 60 of its virtue, meditate at the city's shrine. Eight awakened virtues open the First Light at [47, 30]. Defeat the Unmaker, then interact with the Heart."),
+            ("The Eightfold Path", "Visit every city elder, make a choice, and recover the corresponding seal on a dungeon's eighth depth. With a seal and at least 60 of its virtue, meditate at the city's shrine. Eight awakened virtues open the First Light at [47, 30]. Defeat the Unmaker, then interact with the Heart."),
             ("Stay a little longer", "Roads prevent random encounters. Camping above ground restores half your health and mana and cures poison. Inns fully restore you for 10 gold. Wells restore 8 aether once a day. Defeat returns you to Hearthmere with all seals, virtues, and upgrades intact, costing at most 12 gold."),
             ("A journey of your own", "Every action autosaves in your Windows Local AppData folder. Journey > Export makes a portable JSON backup. Import accepts the original web version's JSON saves, too. New journey and import both keep the previous save as a .bak file. Ctrl+N: new; Ctrl+O: import; Ctrl+Shift+S: export."),
             ("Your first steps", "Press E to enter Hearthmere. Walk north to Sister Elowen in the central square and listen to her story. Gather supplies, then visit the Hollow Root at [56, 44]. Its guardian is weak to fire.")

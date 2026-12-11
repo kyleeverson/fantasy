@@ -49,6 +49,8 @@ public sealed class Battle
     public int Ward { get; set; }
     public int Chilled { get; set; }
     public bool Boss { get; set; }
+    public int Difficulty { get; set; } = 1;
+    public bool GrantsSeal { get; set; }
 }
 
 public sealed class BestiaryEntry
@@ -67,7 +69,7 @@ public sealed record GameAction(string Command, int Dx = 0, int Dy = 0, string T
 public sealed class GameState
 {
     [JsonRequired]
-    public int Version { get; set; } = 1;
+    public int Version { get; set; } = 2;
     [JsonRequired]
     public Hero Hero { get; set; } = new();
     [JsonRequired]
