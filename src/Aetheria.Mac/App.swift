@@ -193,6 +193,19 @@ final class ActionButton: NSButton {
     @objc private func invoke() { handler() }
 }
 
+final class AtlasPicker: NSPopUpButton {
+    private let handler: (Int) -> Void
+    init(_ titles: [String], handler: @escaping (Int) -> Void) {
+        self.handler = handler
+        super.init(frame: .zero, pullsDown: false)
+        addItems(withTitles: titles)
+        target = self
+        action = #selector(changed)
+    }
+    required init?(coder: NSCoder) { fatalError("Not supported") }
+    @objc private func changed() { handler(indexOfSelectedItem) }
+}
+
 final class FieldWindow: NSWindow, NSWindowDelegate {
     let body = NotesStack()
     private var finished = false
@@ -774,10 +787,26 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
         case "atlas":
             let atlas = MapView()
             atlas.atlas = true; atlas.map = catalog.atlas; atlas.state = state
+            let visited = catalog.dungeons.filter { map in
+                (state.explored[map.id] ?? []).contains { $0 >= 0 && $0 < map.width * map.height }
+            }.sorted { $0.name == $1.name ? $0.floor < $1.floor : $0.name < $1.name }
+            let maps = [catalog.atlas] + visited
+            var aspect: NSLayoutConstraint?
+            let picker = AtlasPicker(["Overworld"] + visited.map { "\($0.name) - Level \($0.floor)" }) { index in
+                guard maps.indices.contains(index) else { return }
+                let selected = maps[index]
+                atlas.map = selected
+                aspect?.isActive = false
+                aspect = atlas.heightAnchor.constraint(equalTo: atlas.widthAnchor, multiplier: CGFloat(selected.height) / CGFloat(selected.width))
+                aspect?.isActive = true
+                atlas.needsDisplay = true
+            }
+            notes.body.addArrangedSubview(picker)
             notes.body.addArrangedSubview(atlas)
             atlas.widthAnchor.constraint(equalTo: notes.body.widthAnchor).isActive = true
-            atlas.heightAnchor.constraint(equalTo: atlas.widthAnchor, multiplier: 76.0 / 96.0).isActive = true
-            notes.body.addArrangedSubview(text("The atlas shows explored areas. Gold squares: cities. Rose squares: dungeons. Your overworld position is outlined. The atlas is a guide, not a teleport."))
+            aspect = atlas.heightAnchor.constraint(equalTo: atlas.widthAnchor, multiplier: CGFloat(catalog.atlas.height) / CGFloat(catalog.atlas.width))
+            aspect?.isActive = true
+            notes.body.addArrangedSubview(text("Choose the overworld or a visited dungeon level. Only explored areas appear. Gold and blue stairs lead up and down. Your current position is outlined. The atlas is a guide, not a teleport."))
             let explored = state.explored[catalog.atlas.id] ?? []
             for realm in catalog.realms {
                 let locations = atlasLocations(realm, map: catalog.atlas, explored: explored)
@@ -864,6 +893,34 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
                             self.failSmoke("Bestiary battle outcomes are missing")
                         }
                     }
+                }
+                if name == "atlas" {
+                    let rows = notes.body.arrangedSubviews
+                    guard let picker = rows.compactMap({ $0 as? AtlasPicker }).first,
+                          let atlas = rows.compactMap({ $0 as? MapView }).first else {
+                        self.failSmoke("Atlas floor selector or map is missing")
+                    }
+                    let visited = catalog.dungeons.filter { map in
+                        (state.explored[map.id] ?? []).contains { $0 >= 0 && $0 < map.width * map.height }
+                    }.sorted { $0.name == $1.name ? $0.floor < $1.floor : $0.name < $1.name }
+                    guard picker.numberOfItems == visited.count + 1, atlas.map?.id == catalog.atlas.id else {
+                        self.failSmoke("Atlas floor selector includes unvisited levels or omits visited levels")
+                    }
+                    for (index, dungeon) in visited.enumerated() {
+                        guard picker.itemTitle(at: index + 1) == "\(dungeon.name) - Level \(dungeon.floor)" else {
+                            self.failSmoke("Atlas dungeon floor label is incorrect")
+                        }
+                        picker.selectItem(at: index + 1)
+                        NSApp.sendAction(picker.action!, to: picker.target, from: picker)
+                        guard atlas.map?.id == dungeon.id else { self.failSmoke("Atlas did not switch dungeon floors") }
+                        if state.mapId == dungeon.id {
+                            notes.contentView?.layoutSubtreeIfNeeded()
+                            self.saveSmokeSnapshot(atlas, suffix: "-dungeon-atlas")
+                        }
+                    }
+                    picker.selectItem(at: 0)
+                    NSApp.sendAction(picker.action!, to: picker.target, from: picker)
+                    guard atlas.map?.id == catalog.atlas.id else { self.failSmoke("Atlas did not return to the overworld") }
                 }
                 if ["help", "atlas", "path"].contains(name) || (name == "bestiary" && !state.bestiary.isEmpty) {
                     self.saveSmokeSnapshot(notes.contentView!, suffix: "-\(name)")
@@ -1027,6 +1084,36 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
               atlasLocations(realm, map: catalog.atlas, explored: [dungeon]).count == 1,
               atlasLocations(realm, map: catalog.atlas, explored: [city, dungeon]).count == 2 else {
             failSmoke("Atlas location details do not match explored areas")
+        }
+        let dungeonMap = GameMap(id: "dungeon-test", name: "Test", kind: "dungeon", theme: "woodland",
+                                 tiles: ["#%_<"], entities: [Entity(id: "stair", kind: "stairsUp", name: "Up", x: 3, y: 0)],
+                                 width: 4, height: 1, floor: 1)
+        let dungeonAtlas = MapView(frame: NSRect(x: 0, y: 0, width: 160, height: 40))
+        dungeonAtlas.atlas = true
+        dungeonAtlas.map = dungeonMap
+        func dungeonColors(_ explored: Set<Int>) -> [NSColor] {
+            dungeonAtlas.state = GameState(hero: state.hero, mapId: "city-hearth", x: state.x, y: state.y,
+                                           turn: state.turn, day: state.day, battle: nil, bestiary: state.bestiary,
+                                           dialogue: nil, flags: state.flags, explored: [dungeonMap.id: explored],
+                                           journal: state.journal, messages: state.messages, won: state.won)
+            guard let image = dungeonAtlas.bitmapImageRepForCachingDisplay(in: dungeonAtlas.bounds) else {
+                failSmoke("Cannot create dungeon atlas image")
+            }
+            dungeonAtlas.cacheDisplay(in: dungeonAtlas.bounds, to: image)
+            return (0..<4).map { index in
+                guard let color = image.colorAt(x: image.pixelsWide * (index * 2 + 1) / 8,
+                                                y: image.pixelsHigh / 2)?.usingColorSpace(.deviceRGB) else {
+                    failSmoke("Cannot inspect dungeon atlas image")
+                }
+                return color
+            }
+        }
+        let unexplored = dungeonColors([])
+        let visitedDungeon = dungeonColors([0, 1, 2])
+        let stairsRevealed = dungeonColors([0, 1, 2, 3])
+        guard visitedDungeon[0] == visitedDungeon[1], visitedDungeon[2] != visitedDungeon[0],
+              visitedDungeon[3] == unexplored[3], stairsRevealed[3] != unexplored[3] else {
+            failSmoke("Dungeon atlas revealed a secret wall or an unexplored area")
         }
     }
 
@@ -1209,6 +1296,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
                   directionButtons.map({ $0.attributedTitle.string }) == ["Forward", "Turn Left", "Back", "Turn Right"] else {
                 failSmoke("Dungeon navigation did not activate")
             }
+            panel("atlas")
             smokeDungeonOrigin = (state.x, state.y)
             smokeDungeonFacing = mapView.facing
             smokeDown = (down.x, down.y)
@@ -1286,6 +1374,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
                   state.x == up.x, state.y == up.y else {
                 failSmoke("Descending did not restore the dungeon view")
             }
+            panel("atlas")
             smokeStep = 37
             act(GameAction(command: "interact"))
         case 37:

@@ -124,7 +124,8 @@ final class MapView: NSView {
             if state.flags.contains("removed:\(entity.id)") { continue }
             guard explored.contains(entity.y * map.width + entity.x) else { continue }
             if atlas {
-                guard ["city", "dungeon", "sanctum"].contains(entity.kind) else { continue }
+                let kinds = map.kind == "dungeon" ? ["stairsUp", "stairsDown"] : ["city", "dungeon", "sanctum"]
+                guard kinds.contains(entity.kind) else { continue }
             } else {
                 if dungeon && pow(Double(entity.x - state.x), 2) + pow(Double(entity.y - state.y), 2) > 36 { continue }
             }
@@ -133,7 +134,7 @@ final class MapView: NSView {
             if !bounds.intersects(rect) { continue }
             drawEntity(entity, rect: rect)
         }
-        if !atlas || state.mapId == "world" {
+        if !atlas || state.mapId == map.id {
             let rect = NSRect(x: CGFloat(state.x - originX) * tileWidth, y: CGFloat(state.y - originY) * tileHeight,
                               width: tileWidth, height: tileHeight)
             NSColor(hex: "#E5CC83").setStroke()
@@ -324,7 +325,7 @@ final class MapView: NSView {
     }
 
     private func drawEntity(_ entity: Entity, rect: NSRect) {
-        if atlas {
+        if atlas && map?.kind != "dungeon" {
             let marker = NSRect(x: rect.midX - 3, y: rect.midY - 3, width: 6, height: 6)
             fill(marker, entity.kind == "city" ? "#E5CC83" : "#DCA0B3")
             return

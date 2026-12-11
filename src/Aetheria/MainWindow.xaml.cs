@@ -276,8 +276,18 @@ public partial class MainWindow : Window
         if (state is null) return;
         var window = new FieldWindow(this, "Atlas of the Verdant Reach", "Eight cities. One shared dawn.", 960);
         var atlas = new MapControl { World = world, State = state, IsAtlas = true, Width = 864, Height = 608 };
+        var dungeonMaps = world.Maps.Values.Where(m => m.Kind == "dungeon"
+                && state.Explored.TryGetValue(m.Id, out var explored)
+                && explored.Any(tile => tile >= 0 && tile < m.Width * m.Height))
+            .OrderBy(m => m.Name).ThenBy(m => m.Floor).ToArray();
+        var maps = new[] { world.Maps["world"] }.Concat(dungeonMaps).ToArray();
+        var picker = new ComboBox { MinWidth = 250, Margin = new Thickness(0, 0, 0, 12) };
+        picker.Items.Add("Overworld");
+        foreach (var dungeonMap in dungeonMaps) picker.Items.Add($"{dungeonMap.Name} - Level {dungeonMap.Floor}");
+        window.Body.Children.Add(picker);
         window.Body.Children.Add(new Viewbox { Child = atlas, Stretch = Stretch.Uniform, MaxHeight = 440 });
-        var note = Theme.Text("The atlas shows explored areas. Cities are squares; dungeons are diamonds. Your position is ringed in gold. The atlas is a guide, not a teleport.", 12, true);
+        const string worldNote = "The atlas shows explored areas. Cities are squares; dungeons are diamonds. Your position is ringed in gold. The atlas is a guide, not a teleport.";
+        var note = Theme.Text(worldNote, 12, true);
         note.Margin = new Thickness(0, 16, 0, 12); window.Body.Children.Add(note);
         var seen = state.Explored.GetValueOrDefault("world") ?? [];
         bool Seen(int x, int y) => seen.Contains(y * world.Maps["world"].Width + x);
@@ -290,7 +300,7 @@ public partial class MainWindow : Window
         }
         atlas.TileSelected += (x, y) =>
         {
-            if (x >= 0 && x < world.Maps["world"].Width && y >= 0 && y < world.Maps["world"].Height
+            if (atlas.AtlasMapId == "world" && x >= 0 && x < world.Maps["world"].Width && y >= 0 && y < world.Maps["world"].Height
                 && Seen(x, y) && discoveredCities.MinBy(r => Math.Abs(r.X - x) + Math.Abs(r.Y - y)) is { } realm)
                 Select(realm);
         };
@@ -301,6 +311,17 @@ public partial class MainWindow : Window
             button.Width = 190; cities.Children.Add(button);
         }
         window.Body.Children.Add(cities);
+        picker.SelectionChanged += (_, _) =>
+        {
+            if (picker.SelectedIndex < 0) return;
+            var selected = maps[picker.SelectedIndex];
+            atlas.AtlasMapId = selected.Id;
+            atlas.Height = atlas.Width * selected.Height / selected.Width;
+            atlas.InvalidateVisual();
+            cities.Visibility = selected.Kind == "world" ? Visibility.Visible : Visibility.Collapsed;
+            note.Text = selected.Kind == "world" ? worldNote : "Only explored areas are shown. Gold stairs lead up; blue stairs lead down. Your current position is outlined.";
+        };
+        picker.SelectedIndex = 0;
         window.ShowDialog();
     }
 

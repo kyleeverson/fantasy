@@ -12,6 +12,7 @@ public sealed class MapControl : FrameworkElement
     public World? World { get; set; }
     public GameState? State { get; set; }
     public bool IsAtlas { get; init; }
+    public string AtlasMapId { get; set; } = "world";
     public string SelectedRealm { get; set; } = "";
     public event Action<int, int>? TileSelected;
     private int originX, originY;
@@ -38,7 +39,12 @@ public sealed class MapControl : FrameworkElement
         base.OnRender(dc);
         Rect(dc, 0, 0, ActualWidth, ActualHeight, "#17271B");
         if (World is null || State is null || ActualWidth <= 0 || ActualHeight <= 0) return;
-        if (IsAtlas) { DrawAtlas(dc); return; }
+        if (IsAtlas)
+        {
+            if (AtlasMapId == "world") DrawAtlas(dc);
+            else DrawDungeonAtlas(dc);
+            return;
+        }
         var s = State;
         var map = World.Maps[s.MapId];
         tileSize = Math.Clamp(Math.Min(ActualWidth / 27, ActualHeight / 19), 20, 36);
@@ -318,6 +324,31 @@ public sealed class MapControl : FrameworkElement
         if (State.MapId == "sanctum") { px = 47; py = 30; }
         dc.DrawEllipse(null, new Pen(Theme.Color("#F0DFA0"), 2), new WpfPoint(px * sx, py * sy), 8, 8);
         Rect(dc, px * sx - 2, py * sy - 2, 5, 5, "#FFECB3");
+    }
+
+    private void DrawDungeonAtlas(DrawingContext dc)
+    {
+        if (World is null || State is null || !World.Maps.TryGetValue(AtlasMapId, out var map) || map.Kind != "dungeon") return;
+        var seen = State.Explored.GetValueOrDefault(map.Id) ?? [];
+        dc.PushTransform(new ScaleTransform(ActualWidth / map.Width / 32, ActualHeight / map.Height / 32));
+        for (var y = 0; y < map.Height; y++)
+            for (var x = 0; x < map.Width; x++)
+            {
+                if (!seen.Contains(y * map.Width + x)) continue;
+                DrawTile(dc, x, y, x * 32, y * 32, map);
+                var tile = map.Tiles[y][x];
+                if (tile == '<')
+                    Polygon(dc, "#E5CC83", (x * 32 + 16, y * 32 + 3), (x * 32 + 8, y * 32 + 13),
+                        (x * 32 + 13, y * 32 + 13), (x * 32 + 13, y * 32 + 23), (x * 32 + 19, y * 32 + 23),
+                        (x * 32 + 19, y * 32 + 13), (x * 32 + 24, y * 32 + 13));
+                else if (tile == '>')
+                    Polygon(dc, "#91C6BC", (x * 32 + 16, y * 32 + 29), (x * 32 + 8, y * 32 + 19),
+                        (x * 32 + 13, y * 32 + 19), (x * 32 + 13, y * 32 + 9), (x * 32 + 19, y * 32 + 9),
+                        (x * 32 + 19, y * 32 + 19), (x * 32 + 24, y * 32 + 19));
+            }
+        if (State.MapId == map.Id)
+            dc.DrawRectangle(null, new Pen(Theme.Gold, 2), new Rect(State.X * 32 + 1, State.Y * 32 + 1, 30, 30));
+        dc.Pop();
     }
 
     public static ImageSource CreatureArt(Creature creature) => Drawing(dc => DrawCreature(dc, 0, 0, creature));

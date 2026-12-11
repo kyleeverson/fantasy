@@ -40,6 +40,9 @@ class MacEngineChecks(unittest.TestCase):
             catalog = replies[0]["catalog"]
             self.assertEqual((len(catalog["realms"]), len(catalog["creatures"]),
                               len(catalog["spells"])), (8, 23, 8))
+            self.assertEqual(len(catalog["dungeons"]), 64)
+            self.assertEqual({m["floor"] for m in catalog["dungeons"]}, set(range(1, 9)))
+            self.assertEqual(len({m["id"] for m in catalog["dungeons"]}), 64)
             self.assertEqual(replies[1]["map"]["id"], "city-hearth")
             self.assertEqual(replies[2]["state"]["y"], 21)
             self.assertEqual(replies[3]["state"]["hero"]["mana"], 20)

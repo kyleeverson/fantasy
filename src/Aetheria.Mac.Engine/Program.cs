@@ -55,7 +55,8 @@ while (await Console.In.ReadLineAsync() is { } line)
                 realms = Lore.Realms,
                 creatures = Lore.Creatures,
                 spells = Lore.Spells,
-                atlas = world.Maps["world"]
+                atlas = world.Maps["world"],
+                dungeons = world.Maps.Values.Where(m => m.Kind == "dungeon")
             } : null
         }, json));
     }

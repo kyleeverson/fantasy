@@ -77,6 +77,7 @@ struct Catalog: Decodable {
     let creatures: [Creature]
     let spells: [Spell]
     let atlas: GameMap
+    let dungeons: [GameMap]
 }
 struct Virtue: Decodable { let id, name, color, principle: String }
 struct Realm: Decodable {
