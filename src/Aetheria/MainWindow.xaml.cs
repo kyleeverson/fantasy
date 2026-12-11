@@ -277,16 +277,25 @@ public partial class MainWindow : Window
         var window = new FieldWindow(this, "Atlas of the Verdant Reach", "Eight cities. One shared dawn.", 960);
         var atlas = new MapControl { World = world, State = state, IsAtlas = true, Width = 864, Height = 608 };
         window.Body.Children.Add(new Viewbox { Child = atlas, Stretch = Stretch.Uniform, MaxHeight = 440 });
-        var note = Theme.Text("Cities are squares; dungeons are diamonds. Your position is ringed in gold. Select a city to locate its dungeon. The atlas is a guide, not a teleport.", 12, true);
+        var note = Theme.Text("The atlas shows explored areas. Cities are squares; dungeons are diamonds. Your position is ringed in gold. The atlas is a guide, not a teleport.", 12, true);
         note.Margin = new Thickness(0, 16, 0, 12); window.Body.Children.Add(note);
+        var seen = state.Explored.GetValueOrDefault("world") ?? [];
+        bool Seen(int x, int y) => seen.Contains(y * world.Maps["world"].Width + x);
+        var discoveredCities = Lore.Realms.Where(r => Seen(r.X, r.Y)).ToArray();
         void Select(Realm realm)
         {
             atlas.SelectedRealm = realm.Id; atlas.InvalidateVisual();
-            note.Text = $"{realm.City} [{realm.X}, {realm.Y}] · {realm.Dungeon} [{realm.DungeonX}, {realm.DungeonY}] · Virtue: {realm.Virtue}";
+            var dungeon = Seen(realm.DungeonX, realm.DungeonY) ? $"{realm.Dungeon} [{realm.DungeonX}, {realm.DungeonY}]" : "Dungeon not yet explored";
+            note.Text = $"{realm.City} [{realm.X}, {realm.Y}] · {dungeon} · Virtue: {realm.Virtue}";
         }
-        atlas.TileSelected += (x, y) => Select(Lore.Realms.MinBy(r => Math.Abs(r.X - x) + Math.Abs(r.Y - y))!);
+        atlas.TileSelected += (x, y) =>
+        {
+            if (x >= 0 && x < world.Maps["world"].Width && y >= 0 && y < world.Maps["world"].Height
+                && Seen(x, y) && discoveredCities.MinBy(r => Math.Abs(r.X - x) + Math.Abs(r.Y - y)) is { } realm)
+                Select(realm);
+        };
         var cities = new WrapPanel();
-        foreach (var realm in Lore.Realms)
+        foreach (var realm in discoveredCities)
         {
             var button = Theme.Button(realm.City, () => Select(realm));
             button.Width = 190; cities.Children.Add(button);

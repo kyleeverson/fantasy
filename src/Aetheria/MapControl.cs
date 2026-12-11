@@ -281,24 +281,35 @@ public sealed class MapControl : FrameworkElement
         if (World is null || State is null) return;
         var sx = ActualWidth / 96; var sy = ActualHeight / 76;
         var map = World.Maps["world"];
+        var seen = State.Explored.GetValueOrDefault(map.Id) ?? [];
+        bool Seen(int x, int y) => seen.Contains(y * map.Width + x);
         for (var y = 0; y < 76; y++)
             for (var x = 0; x < 96; x++)
             {
+                if (!Seen(x, y)) continue;
                 var color = map.Tiles[y][x] switch { '~' => "#294742", '^' => "#7C8769", 't' => "#354F36", ':' => "#9B9B6A", '=' or '+' => "#A39C6C", '*' => "#91A48A", _ => "#536C44" };
                 Rect(dc, x * sx, y * sy, sx + .3, sy + .3, color);
             }
         foreach (var r in Lore.Realms)
         {
             var selected = SelectedRealm == r.Id;
-            if (selected) dc.DrawLine(new Pen(Theme.Gold, 1), new WpfPoint(r.X * sx, r.Y * sy), new WpfPoint(r.DungeonX * sx, r.DungeonY * sy));
-            Rect(dc, r.X * sx - 4, r.Y * sy - 4, 9, 9, "#263B29");
-            Rect(dc, r.X * sx - 2, r.Y * sy - 2, 5, 5, State.Flags.Contains($"attuned:{r.Id}") ? "#EDDEA4" : "#C6C6A0");
-            Polygon(dc, State.Flags.Contains($"seal:{r.Id}") ? "#E1C282" : "#A0AE8C", (r.DungeonX * sx, r.DungeonY * sy - 4), (r.DungeonX * sx + 4, r.DungeonY * sy), (r.DungeonX * sx, r.DungeonY * sy + 4), (r.DungeonX * sx - 4, r.DungeonY * sy));
-            Label(dc, r.City, r.X * sx, r.Y * sy - 22, selected ? 15 : 13);
-            if (selected) Label(dc, r.Dungeon, r.DungeonX * sx, r.DungeonY * sy + 10, 12);
+            if (Seen(r.X, r.Y))
+            {
+                Rect(dc, r.X * sx - 4, r.Y * sy - 4, 9, 9, "#263B29");
+                Rect(dc, r.X * sx - 2, r.Y * sy - 2, 5, 5, State.Flags.Contains($"attuned:{r.Id}") ? "#EDDEA4" : "#C6C6A0");
+                Label(dc, r.City, r.X * sx, r.Y * sy - 22, selected ? 15 : 13);
+            }
+            if (Seen(r.DungeonX, r.DungeonY))
+            {
+                Polygon(dc, State.Flags.Contains($"seal:{r.Id}") ? "#E1C282" : "#A0AE8C", (r.DungeonX * sx, r.DungeonY * sy - 4), (r.DungeonX * sx + 4, r.DungeonY * sy), (r.DungeonX * sx, r.DungeonY * sy + 4), (r.DungeonX * sx - 4, r.DungeonY * sy));
+                if (selected) Label(dc, r.Dungeon, r.DungeonX * sx, r.DungeonY * sy + 10, 12);
+            }
         }
-        Label(dc, "THE FIRST LIGHT", 47 * sx, 30 * sy - 18, 11);
-        Rect(dc, 47 * sx - 3, 30 * sy - 3, 7, 7, "#E1D7A3");
+        if (Seen(47, 30))
+        {
+            Label(dc, "THE FIRST LIGHT", 47 * sx, 30 * sy - 18, 11);
+            Rect(dc, 47 * sx - 3, 30 * sy - 3, 7, 7, "#E1D7A3");
+        }
         var px = State.X; var py = State.Y;
         var realm = Lore.Realms.FirstOrDefault(r => r.Id == World.Maps[State.MapId].Realm);
         if (realm is not null)

@@ -102,6 +102,7 @@ final class MapView: NSView {
             for col in 0..<cols {
                 let x = col + originX, y = row + originY
                 guard x >= 0, y >= 0, x < map.width, y < map.height else { continue }
+                if atlas && !explored.contains(y * map.width + x) { continue }
                 let rect = NSRect(x: CGFloat(col) * tileWidth, y: CGFloat(row) * tileHeight, width: tileWidth, height: tileHeight)
                 tile(tiles[y][x], x: x, y: y, rect: rect, dungeon: dungeon)
                 if !atlas {
@@ -117,10 +118,10 @@ final class MapView: NSView {
         }
         for entity in map.entities {
             if state.flags.contains("removed:\(entity.id)") { continue }
+            guard explored.contains(entity.y * map.width + entity.x) else { continue }
             if atlas {
                 guard ["city", "dungeon", "sanctum"].contains(entity.kind) else { continue }
             } else {
-                guard explored.contains(entity.y * map.width + entity.x) else { continue }
                 if dungeon && pow(Double(entity.x - state.x), 2) + pow(Double(entity.y - state.y), 2) > 36 { continue }
             }
             let rect = NSRect(x: CGFloat(entity.x - originX) * tileWidth, y: CGFloat(entity.y - originY) * tileHeight,

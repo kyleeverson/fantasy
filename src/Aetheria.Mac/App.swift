@@ -735,6 +735,17 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     @objc private func openField(_ sender: NSMenuItem) { panel(sender.representedObject as? String ?? "help") }
 
+    private func atlasLocations(_ realm: Realm, map: GameMap, explored: Set<Int>) -> [String] {
+        var locations: [String] = []
+        if explored.contains(realm.y * map.width + realm.x) {
+            locations.append("\(realm.city) [\(realm.x), \(realm.y)]")
+        }
+        if explored.contains(realm.dungeonY * map.width + realm.dungeonX) {
+            locations.append("\(realm.dungeon) [\(realm.dungeonX), \(realm.dungeonY)]")
+        }
+        return locations
+    }
+
     private func panel(_ name: String) {
         guard !busy, NSApp.modalWindow == nil else { return }
         guard let state = state, let catalog = catalog, !blocked else {
@@ -766,9 +777,11 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
             notes.body.addArrangedSubview(atlas)
             atlas.widthAnchor.constraint(equalTo: notes.body.widthAnchor).isActive = true
             atlas.heightAnchor.constraint(equalTo: atlas.widthAnchor, multiplier: 76.0 / 96.0).isActive = true
-            notes.body.addArrangedSubview(text("Gold squares: cities. Rose squares: dungeons. Your overworld position is outlined. The atlas is a guide, not a teleport."))
+            notes.body.addArrangedSubview(text("The atlas shows explored areas. Gold squares: cities. Rose squares: dungeons. Your overworld position is outlined. The atlas is a guide, not a teleport."))
+            let explored = state.explored[catalog.atlas.id] ?? []
             for realm in catalog.realms {
-                notes.body.addArrangedSubview(text("\(realm.city) [\(realm.x), \(realm.y)] / \(realm.dungeon) [\(realm.dungeonX), \(realm.dungeonY)]"))
+                let locations = atlasLocations(realm, map: catalog.atlas, explored: explored)
+                if !locations.isEmpty { notes.body.addArrangedSubview(text(locations.joined(separator: " / "))) }
             }
         case "journal":
             if state.won { notes.body.addArrangedSubview(text("The Heart is restored. Aetheria remembers your light.", size: 20)) }
@@ -974,12 +987,56 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
         } catch { failSmoke(error.localizedDescription) }
     }
 
+    private func checkAtlasVisibility(_ state: GameState, catalog: Catalog) {
+        let atlas = MapView(frame: NSRect(x: 0, y: 0, width: 90, height: 30))
+        atlas.atlas = true
+        atlas.map = GameMap(id: "atlas-test", name: "Test", kind: "world", theme: "woodland",
+                            tiles: [".t~"], entities: [Entity(id: "hidden", kind: "city", name: "Hidden", x: 1, y: 0)],
+                            width: 3, height: 1, floor: 0)
+        func colors(_ explored: [String: Set<Int>]) -> [NSColor] {
+            atlas.state = GameState(hero: state.hero, mapId: "city-hearth", x: state.x, y: state.y,
+                                    turn: state.turn, day: state.day, battle: nil, bestiary: state.bestiary,
+                                    dialogue: nil, flags: state.flags, explored: explored, journal: state.journal,
+                                    messages: state.messages, won: state.won)
+            guard let image = atlas.bitmapImageRepForCachingDisplay(in: atlas.bounds) else {
+                failSmoke("Cannot create atlas visibility image")
+            }
+            atlas.cacheDisplay(in: atlas.bounds, to: image)
+            return [image.pixelsWide / 6, image.pixelsWide / 2, image.pixelsWide * 5 / 6].map { x in
+                guard let color = image.colorAt(x: x, y: image.pixelsHigh / 2)?.usingColorSpace(.deviceRGB) else {
+                    failSmoke("Cannot inspect atlas visibility image")
+                }
+                return color
+            }
+        }
+        let empty = colors([:])
+        let partial = colors(["atlas-test": [0]])
+        let discovered = colors(["atlas-test": [0, 1]])
+        guard empty[0] == empty[1], empty[1] == empty[2],
+              partial[0] != empty[0], partial[1] == empty[1], partial[2] == empty[2],
+              discovered[0] == partial[0], discovered[1] != partial[1], discovered[2] == partial[2] else {
+            failSmoke("Atlas visibility: empty \(empty), partial \(partial), discovered \(discovered)")
+        }
+        let realm = catalog.realms[0]
+        let city = realm.y * catalog.atlas.width + realm.x
+        let dungeon = realm.dungeonY * catalog.atlas.width + realm.dungeonX
+        guard atlasLocations(realm, map: catalog.atlas, explored: []).isEmpty,
+              atlasLocations(realm, map: catalog.atlas, explored: [city]).first?.contains(realm.city) == true,
+              atlasLocations(realm, map: catalog.atlas, explored: [city]).count == 1,
+              atlasLocations(realm, map: catalog.atlas, explored: [dungeon]).first?.contains(realm.dungeon) == true,
+              atlasLocations(realm, map: catalog.atlas, explored: [dungeon]).count == 1,
+              atlasLocations(realm, map: catalog.atlas, explored: [city, dungeon]).count == 2 else {
+            failSmoke("Atlas location details do not match explored areas")
+        }
+    }
+
     private func advanceSmoke() {
         guard let state = state, let catalog = catalog else { failSmoke("Missing state or catalog") }
         switch smokeStep {
         case 0:
             guard catalog.creatures.count == 23, catalog.spells.count == 8,
                   catalog.realms.count == 8, state.mapId == "world" else { failSmoke("Incomplete game content") }
+            checkAtlasVisibility(state, catalog: catalog)
             guard let map = map, let cave = map.entities.first(where: { $0.kind == "dungeon" }) else {
                 failSmoke("World map has no cave entrance")
             }
