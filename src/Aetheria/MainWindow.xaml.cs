@@ -280,10 +280,10 @@ public partial class MainWindow : Window
                 && state.Explored.TryGetValue(m.Id, out var explored)
                 && explored.Any(tile => tile >= 0 && tile < m.Width * m.Height))
             .OrderBy(m => m.Name).ThenBy(m => m.Floor).ToArray();
-        var maps = new[] { world.Maps["world"] }.Concat(dungeonMaps).ToArray();
+        var dungeonGroups = dungeonMaps.GroupBy(m => m.Realm).Select(group => group.ToArray()).ToArray();
         var picker = new ComboBox { MinWidth = 250, Margin = new Thickness(0, 0, 0, 12) };
         picker.Items.Add("Overworld");
-        foreach (var dungeonMap in dungeonMaps) picker.Items.Add($"{dungeonMap.Name} - Level {dungeonMap.Floor}");
+        foreach (var group in dungeonGroups) picker.Items.Add(group[0].Name);
         window.Body.Children.Add(picker);
         var mapRow = new Grid();
         mapRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -327,10 +327,8 @@ public partial class MainWindow : Window
         window.Body.Children.Add(cities);
         string thumbnailRealm = "";
         var thumbnailBorders = new Dictionary<string, Border>();
-        picker.SelectionChanged += (_, _) =>
+        void ShowMap(GameMap selected)
         {
-            if (picker.SelectedIndex < 0) return;
-            var selected = maps[picker.SelectedIndex];
             atlas.AtlasMapId = selected.Id;
             atlas.Height = atlas.Width * selected.Height / selected.Width;
             atlas.InvalidateVisual();
@@ -354,13 +352,23 @@ public partial class MainWindow : Window
                     content.Children.Add(new TextBlock { Text = $"Level {floor.Floor}", Foreground = Theme.Gold });
                     content.Children.Add(border);
                     var button = new Button { Content = content, Margin = new Thickness(0, 0, 0, 8), HorizontalContentAlignment = HorizontalAlignment.Center };
-                    button.Click += (_, _) => picker.SelectedIndex = Array.IndexOf(maps, floor);
+                    button.Click += (_, _) => ShowMap(floor);
                     thumbnails.Children.Add(button);
                     thumbnailBorders[floor.Id] = border;
                 }
             }
             foreach (var (id, border) in thumbnailBorders) border.BorderBrush = id == selected.Id ? Theme.Gold : Brushes.Transparent;
             note.Text = selected.Kind == "world" ? worldNote : "Select a floor thumbnail. Only explored areas are shown. Gold stairs lead up; blue stairs lead down. Your current position is outlined.";
+        }
+        picker.SelectionChanged += (_, _) =>
+        {
+            if (picker.SelectedIndex < 0) return;
+            if (picker.SelectedIndex == 0) ShowMap(world.Maps["world"]);
+            else
+            {
+                var floors = dungeonGroups[picker.SelectedIndex - 1];
+                ShowMap(floors.FirstOrDefault(m => m.Id == state.MapId) ?? floors[0]);
+            }
         };
         picker.SelectedIndex = 0;
         window.ShowDialog();

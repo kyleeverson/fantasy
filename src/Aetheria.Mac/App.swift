@@ -790,7 +790,8 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
             let visited = catalog.dungeons.filter { map in
                 (state.explored[map.id] ?? []).contains { $0 >= 0 && $0 < map.width * map.height }
             }.sorted { $0.name == $1.name ? $0.floor < $1.floor : $0.name < $1.name }
-            let maps = [catalog.atlas] + visited
+            var dungeonNames: [String] = []
+            for floor in visited where !dungeonNames.contains(floor.name) { dungeonNames.append(floor.name) }
             let thumbnails = stack()
             let sidebar = scrolling(thumbnails)
             sidebar.widthAnchor.constraint(equalToConstant: 150).isActive = true
@@ -802,9 +803,19 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
             var aspect: NSLayoutConstraint?
             weak var pickerRef: AtlasPicker?
             var thumbnailDungeon = ""
-            let picker = AtlasPicker(["Overworld"] + visited.map { "\($0.name) - Level \($0.floor)" }) { index in
-                guard maps.indices.contains(index) else { return }
-                let selected = maps[index]
+            var requestedFloor: String?
+            let picker = AtlasPicker(["Overworld"] + dungeonNames) { index in
+                guard index >= 0 && index <= dungeonNames.count else { return }
+                let selected: GameMap
+                if index == 0 {
+                    selected = catalog.atlas
+                } else {
+                    let floors = visited.filter { $0.name == dungeonNames[index - 1] }
+                    guard let floor = floors.first(where: { $0.id == requestedFloor })
+                            ?? floors.first(where: { $0.id == state.mapId }) ?? floors.first else { return }
+                    selected = floor
+                }
+                requestedFloor = nil
                 atlas.map = selected
                 aspect?.isActive = false
                 aspect = atlas.heightAnchor.constraint(equalTo: atlas.widthAnchor, multiplier: CGFloat(selected.height) / CGFloat(selected.width))
@@ -817,14 +828,14 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 if isDungeon && thumbnailDungeon != selected.name {
                     thumbnailDungeon = selected.name
                     for view in thumbnails.arrangedSubviews { thumbnails.removeArrangedSubview(view); view.removeFromSuperview() }
-                    for (mapIndex, floor) in maps.enumerated() where floor.kind == "dungeon" && floor.name == selected.name {
+                    for floor in visited where floor.name == selected.name {
                         let preview = MapView()
                         preview.atlas = true; preview.map = floor; preview.state = state
                         preview.widthAnchor.constraint(equalToConstant: 126).isActive = true
                         preview.heightAnchor.constraint(equalToConstant: 90).isActive = true
                         let selectFloor = {
                             guard let picker = pickerRef else { return }
-                            picker.selectItem(at: mapIndex)
+                            requestedFloor = floor.id
                             NSApp.sendAction(picker.action!, to: picker.target, from: picker)
                         }
                         preview.onTile = { _, _ in selectFloor() }
@@ -949,46 +960,48 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
                     let visited = catalog.dungeons.filter { map in
                         (state.explored[map.id] ?? []).contains { $0 >= 0 && $0 < map.width * map.height }
                     }.sorted { $0.name == $1.name ? $0.floor < $1.floor : $0.name < $1.name }
-                    guard picker.numberOfItems == visited.count + 1, atlas.map?.id == catalog.atlas.id else {
-                        self.failSmoke("Atlas floor selector includes unvisited levels or omits visited levels")
+                    var names: [String] = []
+                    for floor in visited where !names.contains(floor.name) { names.append(floor.name) }
+                    guard picker.numberOfItems == names.count + 1, atlas.map?.id == catalog.atlas.id else {
+                        self.failSmoke("Atlas selector includes duplicate or unvisited dungeons")
                     }
-                    for (index, dungeon) in visited.enumerated() {
-                        guard picker.itemTitle(at: index + 1) == "\(dungeon.name) - Level \(dungeon.floor)" else {
-                            self.failSmoke("Atlas dungeon floor label is incorrect")
+                    for (index, dungeonName) in names.enumerated() {
+                        guard picker.itemTitle(at: index + 1) == dungeonName else {
+                            self.failSmoke("Atlas dungeon label is incorrect")
                         }
                         picker.selectItem(at: index + 1)
                         NSApp.sendAction(picker.action!, to: picker.target, from: picker)
-                        guard atlas.map?.id == dungeon.id else { self.failSmoke("Atlas did not switch dungeon floors") }
-                        let floorMaps = visited.filter { $0.name == dungeon.name }
+                        let floorMaps = visited.filter { $0.name == dungeonName }
+                        let initialFloor = floorMaps.first(where: { $0.id == state.mapId }) ?? floorMaps[0]
+                        guard atlas.map?.id == initialFloor.id else { self.failSmoke("Atlas did not select the expected floor") }
                         let previews = thumbnails.arrangedSubviews.compactMap { ($0 as? NSStackView)?.arrangedSubviews.last as? MapView }
                         guard !sidebar.isHidden, previews.compactMap({ $0.map?.id }) == floorMaps.map({ $0.id }),
-                              previews.first(where: { $0.map?.id == dungeon.id })?.layer?.borderWidth == 2 else {
+                              previews.first(where: { $0.map?.id == initialFloor.id })?.layer?.borderWidth == 2 else {
                             self.failSmoke("Dungeon thumbnails do not match the visited floors or selection")
                         }
-                        if let other = previews.first(where: { $0.map?.id != dungeon.id }), let otherId = other.map?.id {
+                        for preview in previews {
+                            guard let floorId = preview.map?.id else { self.failSmoke("Thumbnail has no dungeon floor") }
                             notes.contentView?.layoutSubtreeIfNeeded()
-                            let point = other.convert(NSPoint(x: other.bounds.midX, y: other.bounds.midY), to: nil)
+                            let point = preview.convert(NSPoint(x: preview.bounds.midX, y: preview.bounds.midY), to: nil)
                             guard let event = NSEvent.mouseEvent(with: .leftMouseDown, location: point, modifierFlags: [],
                                                                  timestamp: 0, windowNumber: notes.windowNumber, context: nil,
                                                                  eventNumber: 0, clickCount: 1, pressure: 1) else {
                                 self.failSmoke("Cannot create thumbnail click")
                             }
-                            other.mouseDown(with: event)
-                            guard atlas.map?.id == otherId, picker.indexOfSelectedItem == (visited.firstIndex(where: { $0.id == otherId }) ?? -2) + 1,
-                                  other.layer?.borderWidth == 2 else {
+                            preview.mouseDown(with: event)
+                            guard atlas.map?.id == floorId, picker.indexOfSelectedItem == index + 1,
+                                  preview.layer?.borderWidth == 2 else {
                                 self.failSmoke("Clicking a thumbnail did not select its floor")
                             }
-                            picker.selectItem(at: index + 1)
-                            NSApp.sendAction(picker.action!, to: picker.target, from: picker)
-                        }
-                        if state.mapId == dungeon.id {
-                            notes.contentView?.layoutSubtreeIfNeeded()
-                            guard sidebar.frame.minX >= atlas.frame.maxX, sidebar.frame.width >= 145,
-                                  previews.allSatisfy({ $0.bounds.width > 100 && $0.bounds.height > 70 }) else {
-                                self.failSmoke("Dungeon thumbnails are not laid out beside the atlas")
+                            if state.mapId == floorId {
+                                notes.contentView?.layoutSubtreeIfNeeded()
+                                guard sidebar.frame.minX >= atlas.frame.maxX, sidebar.frame.width >= 145,
+                                      previews.allSatisfy({ $0.bounds.width > 100 && $0.bounds.height > 70 }) else {
+                                    self.failSmoke("Dungeon thumbnails are not laid out beside the atlas")
+                                }
+                                self.saveSmokeSnapshot(atlas, suffix: "-dungeon-atlas")
+                                self.saveSmokeSnapshot(notes.contentView!, suffix: "-atlas-floors")
                             }
-                            self.saveSmokeSnapshot(atlas, suffix: "-dungeon-atlas")
-                            self.saveSmokeSnapshot(notes.contentView!, suffix: "-atlas-floors")
                         }
                     }
                     picker.selectItem(at: 0)
@@ -1432,6 +1445,11 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 journey["version"] = 2
                 journey["x"] = smokeDown.x
                 journey["y"] = smokeDown.y
+                guard var explored = journey["explored"] as? [String: [Int]] else {
+                    failSmoke("Dungeon fixture has no exploration data")
+                }
+                explored["dungeon-glass-1"] = [0]
+                journey["explored"] = explored
                 try JSONSerialization.data(withJSONObject: journey).write(to: fixture)
                 smokeStep = 35
                 request(Request(operation: "import", path: fixture.path))
