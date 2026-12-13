@@ -147,6 +147,7 @@ Awaken all eight virtues to enter the **First Light at [47, 30]**. Defeat the Un
 - Matching an elemental weakness adds 50% spell damage. Fire suppresses regeneration for that round; frost weakens two enemy attacks; Runic ward halves damage for three enemy turns.
 - Guard halves damage and recovers 3 aether. Aether spark is a free offensive spell, so running out of mana never prevents fighting.
 - Poison deals 2 damage per enemy turn. A draught, Purify, camping, inn rest, or shrine attunement cures it.
+- Provisioners stay open while you buy rations, healing draughts, and aether vials, showing your remaining gold after each purchase.
 - Inns fully restore health and aether for 10 gold. Camping restores half the maximum of each for 3 rations. Wells restore 8 aether once per game day.
 - Defeat returns you to Hearthmere, costs at most 12 gold, and preserves virtues, seals, and upgrades. Hunger cannot reduce health below 1.
 

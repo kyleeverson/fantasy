@@ -122,14 +122,7 @@ public sealed class GameEngine(World world)
             case "elder": Elder(s, Lore.Realm(entity.Ref)); break;
             case "shrine": Shrine(s, Lore.Realm(entity.Ref)); break;
             case "merchant":
-                s.Dialogue = new("The road ahead", "Provisions & equipment", "Honest goods for uncertain times. Weapon and armor upgrades apply to every battle.",
-                [
-                    new("buy:food", "Trail rations +20 / 12 gold"),
-                    new("buy:potion", "Healing draught +1 / 18 gold"),
-                    new("buy:ether", "Aether vial +1 / 22 gold"),
-                    new("buy:weapon", $"Temper weapon / {WeaponCost(s)} gold (rank {s.Hero.Weapon}/3)"),
-                    new("buy:armor", $"Reinforce armor / {ArmorCost(s)} gold (rank {s.Hero.Armor}/3)")
-                ]);
+                s.Dialogue = Provisioner(s);
                 break;
             case "inn":
                 s.Dialogue = new("A moment of peace", "The Wayfarer's Rest", "A warm bed, clean bandages, and a quiet place to recover. A night's rest restores health and mana, and removes poison.",
@@ -261,12 +254,26 @@ public sealed class GameEngine(World world)
                     Say(s, "You wake rested. Health and aether restored; poison cured.", "good");
                 }
                 break;
-            case "buy": Buy(s, parts[1]); break;
+            case "buy":
+                Buy(s, parts[1]);
+                if (parts[1] is "food" or "potion" or "ether")
+                    s.Dialogue = Provisioner(s, s.Messages[^1].Text);
+                break;
         }
     }
 
     private static int WeaponCost(GameState s) => 55 + s.Hero.Weapon * 50;
     private static int ArmorCost(GameState s) => 45 + s.Hero.Armor * 45;
+    private static Dialogue Provisioner(GameState s, string? feedback = null) =>
+        new("The road ahead", "Provisions & equipment",
+            $"{(feedback is null ? "Honest goods for uncertain times. Weapon and armor upgrades apply to every battle." : feedback)}\nGold: {s.Hero.Gold}",
+        [
+            new("buy:food", "Trail rations +20 / 12 gold"),
+            new("buy:potion", "Healing draught +1 / 18 gold"),
+            new("buy:ether", "Aether vial +1 / 22 gold"),
+            new("buy:weapon", $"Temper weapon / {WeaponCost(s)} gold (rank {s.Hero.Weapon}/3)"),
+            new("buy:armor", $"Reinforce armor / {ArmorCost(s)} gold (rank {s.Hero.Armor}/3)")
+        ]);
     private static bool Spend(GameState s, int amount)
     {
         if (s.Hero.Gold < amount) { Say(s, "You do not have enough gold.", "warning"); return false; }

@@ -209,6 +209,7 @@ final class AtlasPicker: NSPopUpButton {
 final class FieldWindow: NSWindow, NSWindowDelegate {
     let body = NotesStack()
     private var finished = false
+    var interactionLocked = false
     init(title: String, owner: NSWindow, width: CGFloat = 700, height: CGFloat = 580) {
         super.init(contentRect: NSRect(x: 0, y: 0, width: width, height: height),
                    styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
@@ -238,7 +239,7 @@ final class FieldWindow: NSWindow, NSWindowDelegate {
         return response
     }
     func finish() {
-        guard !finished else { return }
+        guard !finished, !interactionLocked else { return }
         finished = true
         NSApp.stopModal()
         orderOut(nil)
@@ -517,13 +518,13 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
         setChronicleVisible(chronicle.isHidden)
     }
 
-    private func request(_ command: Request) {
+    private func request(_ command: Request, completion: ((Bool) -> Void)? = nil) {
         guard !busy, let engine = engine else { return }
         busy = true
         status.stringValue = command.operation == "export" ? "Exporting journey..." : "Saving journey..."
         engineQueue.async { [self] in
             let result = Result { try engine.send(command) }
-            DispatchQueue.main.async { [self] in
+            RunLoop.main.perform(inModes: [.common, .modalPanel]) { [self] in
                 busy = false
                 switch result {
                 case .success(let response):
@@ -543,12 +544,14 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
                     blocked = false
                     refresh(objective: response.objective ?? "", continuing: command.operation == "action")
                     status.stringValue = command.operation == "export" ? "Journey exported." : "Journey saved on this Mac."
-                    if smoke { advanceSmoke() }
+                    if let completion = completion { completion(true) }
+                    else if smoke { advanceSmoke() }
                     else { resolveDialogue() }
                 case .failure(let error):
                     if smoke { failSmoke(error.localizedDescription) }
                     if command.operation != "export" { blocked = true }
                     status.stringValue = blocked ? "Gameplay paused. Use Journey > Reload, Import, or New Journey." : "Export failed."
+                    completion?(false)
                     alert("Journey needs attention", error.localizedDescription + (blocked ? "\n\nGameplay is paused to protect your save." : ""))
                 }
             }
@@ -689,16 +692,33 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
         guard let dialogue = state?.dialogue, !blocked else { return }
         let notes = FieldWindow(title: dialogue.title, owner: window)
         notes.body.addArrangedSubview(text(dialogue.speaker, size: 17, color: .secondaryLabelColor))
-        notes.body.addArrangedSubview(text(dialogue.text, size: 16))
+        let dialogueText = text(dialogue.text, size: 16)
+        notes.body.addArrangedSubview(dialogueText)
         var result = GameAction(command: "close")
         for choice in dialogue.choices {
-            notes.body.addArrangedSubview(ActionButton(choice.text) { [weak notes] in
+            notes.body.addArrangedSubview(ActionButton(choice.text) { [weak self, weak notes] in
+                guard let self = self, let notes = notes, !notes.interactionLocked else { return }
+                if ["buy:food", "buy:potion", "buy:ether"].contains(choice.id) {
+                    notes.interactionLocked = true
+                    for case let button as ActionButton in notes.body.arrangedSubviews { button.isEnabled = false }
+                    self.request(Request(operation: "action", action: GameAction(command: "choose", choice: choice.id))) { [weak self, weak notes] success in
+                        guard let self = self, let notes = notes else { return }
+                        notes.interactionLocked = false
+                        if success, let updated = self.state?.dialogue {
+                            dialogueText.stringValue = updated.text
+                            for case let button as ActionButton in notes.body.arrangedSubviews { button.isEnabled = true }
+                        } else {
+                            notes.finish()
+                        }
+                    }
+                    return
+                }
                 result = GameAction(command: "choose", choice: choice.id)
-                notes?.finish()
+                notes.finish()
             })
         }
         notes.present()
-        act(result)
+        if !blocked { act(result) }
     }
 
     private func key(_ event: NSEvent) -> Bool {
@@ -1472,6 +1492,67 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
             guard state.mapId == "dungeon-hearth-1", state.x == smokeDown.x, state.y == smokeDown.y else {
                 failSmoke("Ascending did not restore the dungeon view")
             }
+            do {
+                let fixture = saveDirectory.appendingPathComponent("stairs.json")
+                guard var journey = try JSONSerialization.jsonObject(with: Data(contentsOf: fixture)) as? [String: Any],
+                      var hero = journey["hero"] as? [String: Any] else { failSmoke("Cannot create shop fixture") }
+                journey["mapId"] = "city-hearth"
+                journey["x"] = 6; journey["y"] = 8
+                hero["gold"] = 25
+                journey["hero"] = hero
+                try JSONSerialization.data(withJSONObject: journey).write(to: fixture)
+                smokeStep = 38
+                request(Request(operation: "import", path: fixture.path))
+            } catch { failSmoke(error.localizedDescription) }
+        case 38:
+            smokeStep = 39
+            act(GameAction(command: "interact", target: "merchant-hearth"))
+        case 39:
+            var phase = 0
+            var attempts = 0
+            var shop: FieldWindow?
+            let timer = Timer(timeInterval: 0.05, repeats: true) { timer in
+                attempts += 1
+                if attempts > 200 { self.failSmoke("Provisioner check timed out at phase \(phase), busy \(self.busy), modal \(String(describing: NSApp.modalWindow))") }
+                guard let notes = NSApp.modalWindow as? FieldWindow else { return }
+                if shop == nil { shop = notes }
+                guard notes === shop else { self.failSmoke("Provisioner window reopened during a purchase") }
+                if self.busy || notes.interactionLocked { return }
+                let labels = notes.body.arrangedSubviews.compactMap { ($0 as? NSTextField)?.stringValue }
+                guard let food = notes.body.arrangedSubviews.compactMap({ $0 as? ActionButton })
+                    .first(where: { $0.title.hasPrefix("Trail rations") }) else { self.failSmoke("Provisioner choices missing") }
+                switch phase {
+                case 0:
+                    guard labels.contains(where: { $0.contains("Gold: 25") }) else { self.failSmoke("Starting shop gold missing") }
+                    phase = 1; food.performClick(nil)
+                case 1:
+                    guard self.state?.hero.gold == 13, labels.contains(where: { $0.contains("Gold: 13") }) else {
+                        self.failSmoke("First purchase did not update the shop")
+                    }
+                    phase = 2; food.performClick(nil)
+                case 2:
+                    guard self.state?.hero.gold == 1, labels.contains(where: { $0.contains("Gold: 1") }) else {
+                        self.failSmoke("Repeated purchase did not update the shop")
+                    }
+                    phase = 3; food.performClick(nil)
+                default:
+                    guard self.state?.hero.gold == 1,
+                          labels.contains(where: { $0.contains("You do not have enough gold.") }) else {
+                        self.failSmoke("Unaffordable purchase did not leave the shop open with feedback")
+                    }
+                    timer.invalidate()
+                    notes.finish()
+                }
+            }
+            RunLoop.main.add(timer, forMode: .modalPanel)
+            smokeStep = 40
+            resolveDialogue()
+        case 40:
+            guard state.dialogue == nil, state.hero.gold == 1 else { failSmoke("Closing the provisioner failed") }
+            smokeStep = 41
+            request(Request(operation: "load"))
+        case 41:
+            guard state.dialogue == nil, state.hero.gold == 1 else { failSmoke("Provisioner changes did not survive reload") }
             engine?.stop()
             do {
                 if let directory = smokeDirectory { try FileManager.default.removeItem(at: directory) }

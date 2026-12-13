@@ -114,18 +114,34 @@ public partial class MainWindow : Window
         while (!blocked && state?.Dialogue is { } dialogue)
         {
             var window = new FieldWindow(this, dialogue.Title, dialogue.Speaker);
-            window.Body.Children.Add(Theme.Text(dialogue.Text, 18));
+            var dialogueText = Theme.Text(dialogue.Text, 18);
+            window.Body.Children.Add(dialogueText);
             GameAction result = new("close");
+            var failed = false;
             foreach (var choice in dialogue.Choices)
             {
-                var button = Theme.Button(choice.Text, () =>
+                var button = Theme.Button(choice.Text, async () =>
                 {
+                    if (choice.Id is "buy:food" or "buy:potion" or "buy:ether")
+                    {
+                        window.IsEnabled = false;
+                        if (!await Persist(() => store.Execute(JourneyId, new("choose", Choice: choice.Id))))
+                        {
+                            failed = true;
+                            window.Close();
+                            return;
+                        }
+                        dialogueText.Text = state!.Dialogue!.Text;
+                        window.IsEnabled = true;
+                        return;
+                    }
                     result = new("choose", Choice: choice.Id);
                     window.Close();
                 });
                 window.Body.Children.Add(button);
             }
             window.ShowDialog();
+            if (failed) break;
             if (!await Persist(() => store.Execute(JourneyId, result))) break;
         }
     }

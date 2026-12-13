@@ -293,6 +293,50 @@ Test("Loot, shops, wells, resting, and empty-pack safety", () =>
     Check(s.Hero.Hp == 1, "Starvation never kills the player");
 });
 
+Test("Provisioner supports repeated purchases and preserves them across reloads", () =>
+{
+    var directory = System.IO.Path.Combine(System.IO.Path.GetTempPath(), $"aetheria-shop-{Guid.NewGuid():N}");
+    var id = Guid.NewGuid();
+    var store = new GameStore(engine, world, directory);
+    try
+    {
+        var s = store.Execute(id, reset: true).GetAwaiter().GetResult();
+        s = store.Execute(id, new("interact")).GetAwaiter().GetResult();
+        foreach (var point in Path(world.Maps[s.MapId], new(s.X, s.Y), new(6, 8)))
+            s = store.Execute(id, new("move", point.X - s.X, point.Y - s.Y)).GetAwaiter().GetResult();
+        s = store.Execute(id, new("interact", Target: "merchant-hearth")).GetAwaiter().GetResult();
+        Check(s.Dialogue?.Text.Contains("Gold: 65") == true, "Shop displays starting gold");
+        var prices = s.Dialogue!.Choices.Select(c => c.Text).ToArray();
+        foreach (var (choice, gold) in new[] { ("buy:food", 53), ("buy:potion", 35), ("buy:ether", 13), ("buy:food", 1) })
+        {
+            s = store.Execute(id, new("choose", Choice: choice)).GetAwaiter().GetResult();
+            s = new GameStore(engine, world, directory).Execute(id).GetAwaiter().GetResult();
+            Check(s.Hero.Gold == gold && s.Dialogue?.Text.Contains($"Gold: {gold}") == true,
+                $"{choice}: updated gold and open dialogue survive reload");
+            Check(s.Dialogue!.Choices.Select(c => c.Text).SequenceEqual(prices), $"{choice}: shop prices remain unchanged");
+        }
+        Check(s.Hero.Food == 80 && s.Hero.Potions == 4 && s.Hero.Ether == 3, "All purchases persist in inventory");
+        var before = (s.Hero.Gold, s.Hero.Food, s.Hero.Potions, s.Hero.Ether);
+        foreach (var choice in new[] { "buy:food", "buy:potion", "buy:ether" })
+        {
+            s = store.Execute(id, new("choose", Choice: choice)).GetAwaiter().GetResult();
+            Check((s.Hero.Gold, s.Hero.Food, s.Hero.Potions, s.Hero.Ether) == before
+                && s.Dialogue?.Text.Contains("You do not have enough gold.") == true,
+                $"{choice}: unaffordable purchase gives feedback without changing inventory");
+        }
+        s = store.Execute(id, new("close")).GetAwaiter().GetResult();
+        Check(s.Dialogue is null && new GameStore(engine, world, directory).Execute(id).GetAwaiter().GetResult().Dialogue is null,
+            "Closing the shop persists");
+        s = store.Execute(id, new("interact", Target: "merchant-hearth")).GetAwaiter().GetResult();
+        s = store.Execute(id, new("choose", Choice: "buy:weapon")).GetAwaiter().GetResult();
+        Check(s.Dialogue is null && s.Hero.Weapon == 0, "Equipment choices still close the shop even when unaffordable");
+    }
+    finally
+    {
+        if (Directory.Exists(directory)) { foreach (var file in Directory.GetFiles(directory)) File.Delete(file); Directory.Delete(directory); }
+    }
+});
+
 Test("The final gate and Heart cannot bypass the Eightfold Path", () =>
 {
     var s = engine.NewGame();
@@ -528,12 +572,9 @@ Test("A complete campaign is winnable using only legal game actions", () =>
         if (s.Hero.Food < 6)
         {
             Walk(48, 38); Action(s, "interact", "gate-hearth");
-            while (s.Hero.Food < 100)
-            {
-                Use("merchant-hearth");
-                if (s.Hero.Gold < 12) { Action(s, "close"); break; }
-                Choose(s, "buy:food");
-            }
+            Use("merchant-hearth");
+            while (s.Hero.Food < 100 && s.Hero.Gold >= 12) Choose(s, "buy:food");
+            Action(s, "close");
             Use("inn-hearth"); if (s.Hero.Gold >= 10) Choose(s, "inn"); else Action(s, "close");
             Use("exit-hearth"); Walk(training.X, training.Y);
         }
@@ -554,11 +595,9 @@ Test("A complete campaign is winnable using only legal game actions", () =>
         else Action(s, "close");
         Use($"merchant-{realm.Id}");
         if (s.Hero.Food < 20 && s.Hero.Gold >= 12) Choose(s, "buy:food");
-        else Action(s, "close");
         while (s.Hero.Ether < 12 && s.Hero.Gold >= 22)
-        {
-            Use($"merchant-{realm.Id}"); Choose(s, "buy:ether");
-        }
+            Choose(s, "buy:ether");
+        Action(s, "close");
         Use($"inn-{realm.Id}"); Choose(s, "inn");
         Use($"exit-{realm.Id}");
         Walk(realm.DungeonX, realm.DungeonY); Action(s, "interact", $"cave-{realm.Id}");
