@@ -285,7 +285,21 @@ public partial class MainWindow : Window
         picker.Items.Add("Overworld");
         foreach (var dungeonMap in dungeonMaps) picker.Items.Add($"{dungeonMap.Name} - Level {dungeonMap.Floor}");
         window.Body.Children.Add(picker);
-        window.Body.Children.Add(new Viewbox { Child = atlas, Stretch = Stretch.Uniform, MaxHeight = 440 });
+        var mapRow = new Grid();
+        mapRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        var sidebarColumn = new ColumnDefinition { Width = new GridLength(0) };
+        mapRow.ColumnDefinitions.Add(sidebarColumn);
+        mapRow.Children.Add(new Viewbox { Child = atlas, Stretch = Stretch.Uniform, MaxHeight = 440 });
+        var thumbnails = new StackPanel();
+        var sidebar = new ScrollViewer
+        {
+            Content = thumbnails, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Height = 440,
+            Margin = new Thickness(10, 0, 0, 0), Visibility = Visibility.Collapsed
+        };
+        Grid.SetColumn(sidebar, 1);
+        mapRow.Children.Add(sidebar);
+        window.Body.Children.Add(mapRow);
         const string worldNote = "The atlas shows explored areas. Cities are squares; dungeons are diamonds. Your position is ringed in gold. The atlas is a guide, not a teleport.";
         var note = Theme.Text(worldNote, 12, true);
         note.Margin = new Thickness(0, 16, 0, 12); window.Body.Children.Add(note);
@@ -311,6 +325,8 @@ public partial class MainWindow : Window
             button.Width = 190; cities.Children.Add(button);
         }
         window.Body.Children.Add(cities);
+        string thumbnailRealm = "";
+        var thumbnailBorders = new Dictionary<string, Border>();
         picker.SelectionChanged += (_, _) =>
         {
             if (picker.SelectedIndex < 0) return;
@@ -319,7 +335,32 @@ public partial class MainWindow : Window
             atlas.Height = atlas.Width * selected.Height / selected.Width;
             atlas.InvalidateVisual();
             cities.Visibility = selected.Kind == "world" ? Visibility.Visible : Visibility.Collapsed;
-            note.Text = selected.Kind == "world" ? worldNote : "Only explored areas are shown. Gold stairs lead up; blue stairs lead down. Your current position is outlined.";
+            sidebar.Visibility = selected.Kind == "dungeon" ? Visibility.Visible : Visibility.Collapsed;
+            sidebarColumn.Width = selected.Kind == "dungeon" ? new GridLength(160) : new GridLength(0);
+            if (selected.Kind == "dungeon" && thumbnailRealm != selected.Realm)
+            {
+                thumbnailRealm = selected.Realm;
+                thumbnails.Children.Clear();
+                thumbnailBorders.Clear();
+                foreach (var floor in dungeonMaps.Where(m => m.Realm == selected.Realm))
+                {
+                    var preview = new MapControl
+                    {
+                        World = world, State = state, IsAtlas = true, AtlasMapId = floor.Id,
+                        Width = 126, Height = 90, IsHitTestVisible = false
+                    };
+                    var border = new Border { Child = preview, BorderThickness = new Thickness(2), BorderBrush = Brushes.Transparent };
+                    var content = new StackPanel();
+                    content.Children.Add(new TextBlock { Text = $"Level {floor.Floor}", Foreground = Theme.Gold });
+                    content.Children.Add(border);
+                    var button = new Button { Content = content, Margin = new Thickness(0, 0, 0, 8), HorizontalContentAlignment = HorizontalAlignment.Center };
+                    button.Click += (_, _) => picker.SelectedIndex = Array.IndexOf(maps, floor);
+                    thumbnails.Children.Add(button);
+                    thumbnailBorders[floor.Id] = border;
+                }
+            }
+            foreach (var (id, border) in thumbnailBorders) border.BorderBrush = id == selected.Id ? Theme.Gold : Brushes.Transparent;
+            note.Text = selected.Kind == "world" ? worldNote : "Select a floor thumbnail. Only explored areas are shown. Gold stairs lead up; blue stairs lead down. Your current position is outlined.";
         };
         picker.SelectedIndex = 0;
         window.ShowDialog();

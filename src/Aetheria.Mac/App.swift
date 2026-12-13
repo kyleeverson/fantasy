@@ -791,7 +791,17 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 (state.explored[map.id] ?? []).contains { $0 >= 0 && $0 < map.width * map.height }
             }.sorted { $0.name == $1.name ? $0.floor < $1.floor : $0.name < $1.name }
             let maps = [catalog.atlas] + visited
+            let thumbnails = stack()
+            let sidebar = scrolling(thumbnails)
+            sidebar.widthAnchor.constraint(equalToConstant: 150).isActive = true
+            sidebar.heightAnchor.constraint(equalToConstant: 440).isActive = true
+            sidebar.isHidden = true
+            let mapRow = stack([atlas, sidebar], horizontal: true)
+            mapRow.alignment = .top
+            var mapWidth: NSLayoutConstraint?
             var aspect: NSLayoutConstraint?
+            weak var pickerRef: AtlasPicker?
+            var thumbnailDungeon = ""
             let picker = AtlasPicker(["Overworld"] + visited.map { "\($0.name) - Level \($0.floor)" }) { index in
                 guard maps.indices.contains(index) else { return }
                 let selected = maps[index]
@@ -799,14 +809,47 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 aspect?.isActive = false
                 aspect = atlas.heightAnchor.constraint(equalTo: atlas.widthAnchor, multiplier: CGFloat(selected.height) / CGFloat(selected.width))
                 aspect?.isActive = true
+                let isDungeon = selected.kind == "dungeon"
+                sidebar.isHidden = !isDungeon
+                mapWidth?.isActive = false
+                mapWidth = atlas.widthAnchor.constraint(equalTo: mapRow.widthAnchor, constant: isDungeon ? -160 : 0)
+                mapWidth?.isActive = true
+                if isDungeon && thumbnailDungeon != selected.name {
+                    thumbnailDungeon = selected.name
+                    for view in thumbnails.arrangedSubviews { thumbnails.removeArrangedSubview(view); view.removeFromSuperview() }
+                    for (mapIndex, floor) in maps.enumerated() where floor.kind == "dungeon" && floor.name == selected.name {
+                        let preview = MapView()
+                        preview.atlas = true; preview.map = floor; preview.state = state
+                        preview.widthAnchor.constraint(equalToConstant: 126).isActive = true
+                        preview.heightAnchor.constraint(equalToConstant: 90).isActive = true
+                        let selectFloor = {
+                            guard let picker = pickerRef else { return }
+                            picker.selectItem(at: mapIndex)
+                            NSApp.sendAction(picker.action!, to: picker.target, from: picker)
+                        }
+                        preview.onTile = { _, _ in selectFloor() }
+                        let button = ActionButton("Level \(floor.floor)", selectFloor)
+                        let item = stack([button, preview])
+                        thumbnails.addArrangedSubview(item)
+                    }
+                }
+                for case let item as NSStackView in thumbnails.arrangedSubviews {
+                    guard let preview = item.arrangedSubviews.last as? MapView else { continue }
+                    preview.wantsLayer = true
+                    preview.layer?.borderWidth = preview.map?.id == selected.id ? 2 : 0
+                    preview.layer?.borderColor = NSColor(hex: "#E5CC83").cgColor
+                }
                 atlas.needsDisplay = true
             }
+            pickerRef = picker
             notes.body.addArrangedSubview(picker)
-            notes.body.addArrangedSubview(atlas)
-            atlas.widthAnchor.constraint(equalTo: notes.body.widthAnchor).isActive = true
+            notes.body.addArrangedSubview(mapRow)
+            mapRow.widthAnchor.constraint(equalTo: notes.body.widthAnchor).isActive = true
+            mapWidth = atlas.widthAnchor.constraint(equalTo: mapRow.widthAnchor)
+            mapWidth?.isActive = true
             aspect = atlas.heightAnchor.constraint(equalTo: atlas.widthAnchor, multiplier: CGFloat(catalog.atlas.height) / CGFloat(catalog.atlas.width))
             aspect?.isActive = true
-            notes.body.addArrangedSubview(text("Choose the overworld or a visited dungeon level. Only explored areas appear. Gold and blue stairs lead up and down. Your current position is outlined. The atlas is a guide, not a teleport."))
+            notes.body.addArrangedSubview(text("Choose a visited dungeon, then select a floor thumbnail. Only explored areas appear. Gold and blue stairs lead up and down. Your current position is outlined. The atlas is a guide, not a teleport."))
             let explored = state.explored[catalog.atlas.id] ?? []
             for realm in catalog.realms {
                 let locations = atlasLocations(realm, map: catalog.atlas, explored: explored)
@@ -897,7 +940,10 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 if name == "atlas" {
                     let rows = notes.body.arrangedSubviews
                     guard let picker = rows.compactMap({ $0 as? AtlasPicker }).first,
-                          let atlas = rows.compactMap({ $0 as? MapView }).first else {
+                          let mapRow = rows.compactMap({ $0 as? NSStackView }).first,
+                          let atlas = mapRow.arrangedSubviews.first as? MapView,
+                          let sidebar = mapRow.arrangedSubviews.last as? NSScrollView,
+                          let thumbnails = sidebar.documentView?.subviews.first as? NSStackView else {
                         self.failSmoke("Atlas floor selector or map is missing")
                     }
                     let visited = catalog.dungeons.filter { map in
@@ -913,14 +959,41 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
                         picker.selectItem(at: index + 1)
                         NSApp.sendAction(picker.action!, to: picker.target, from: picker)
                         guard atlas.map?.id == dungeon.id else { self.failSmoke("Atlas did not switch dungeon floors") }
+                        let floorMaps = visited.filter { $0.name == dungeon.name }
+                        let previews = thumbnails.arrangedSubviews.compactMap { ($0 as? NSStackView)?.arrangedSubviews.last as? MapView }
+                        guard !sidebar.isHidden, previews.compactMap({ $0.map?.id }) == floorMaps.map({ $0.id }),
+                              previews.first(where: { $0.map?.id == dungeon.id })?.layer?.borderWidth == 2 else {
+                            self.failSmoke("Dungeon thumbnails do not match the visited floors or selection")
+                        }
+                        if let other = previews.first(where: { $0.map?.id != dungeon.id }), let otherId = other.map?.id {
+                            notes.contentView?.layoutSubtreeIfNeeded()
+                            let point = other.convert(NSPoint(x: other.bounds.midX, y: other.bounds.midY), to: nil)
+                            guard let event = NSEvent.mouseEvent(with: .leftMouseDown, location: point, modifierFlags: [],
+                                                                 timestamp: 0, windowNumber: notes.windowNumber, context: nil,
+                                                                 eventNumber: 0, clickCount: 1, pressure: 1) else {
+                                self.failSmoke("Cannot create thumbnail click")
+                            }
+                            other.mouseDown(with: event)
+                            guard atlas.map?.id == otherId, picker.indexOfSelectedItem == (visited.firstIndex(where: { $0.id == otherId }) ?? -2) + 1,
+                                  other.layer?.borderWidth == 2 else {
+                                self.failSmoke("Clicking a thumbnail did not select its floor")
+                            }
+                            picker.selectItem(at: index + 1)
+                            NSApp.sendAction(picker.action!, to: picker.target, from: picker)
+                        }
                         if state.mapId == dungeon.id {
                             notes.contentView?.layoutSubtreeIfNeeded()
+                            guard sidebar.frame.minX >= atlas.frame.maxX, sidebar.frame.width >= 145,
+                                  previews.allSatisfy({ $0.bounds.width > 100 && $0.bounds.height > 70 }) else {
+                                self.failSmoke("Dungeon thumbnails are not laid out beside the atlas")
+                            }
                             self.saveSmokeSnapshot(atlas, suffix: "-dungeon-atlas")
+                            self.saveSmokeSnapshot(notes.contentView!, suffix: "-atlas-floors")
                         }
                     }
                     picker.selectItem(at: 0)
                     NSApp.sendAction(picker.action!, to: picker.target, from: picker)
-                    guard atlas.map?.id == catalog.atlas.id else { self.failSmoke("Atlas did not return to the overworld") }
+                    guard atlas.map?.id == catalog.atlas.id, sidebar.isHidden else { self.failSmoke("Atlas did not return to the overworld") }
                 }
                 if ["help", "atlas", "path"].contains(name) || (name == "bestiary" && !state.bestiary.isEmpty) {
                     self.saveSmokeSnapshot(notes.contentView!, suffix: "-\(name)")
